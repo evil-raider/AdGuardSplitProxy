@@ -29,30 +29,36 @@ object AdGuardHook {
         val cl = lpparam.classLoader
         XposedBridge.log("[AdGuardSplitProxy] Initializing hooks in ${lpparam.packageName} (process=${lpparam.processName})")
 
-        hookApplication(cl)
-        hookProxyServer(cl)
-        hookNativeTcpIpStack(cl)
-        hookAutomationReceiver(cl)
-        hookProxyAppsFragment(cl)
+        runSafe("hookApplication") { hookApplication(cl) }
+        runSafe("hookProxyServer") { hookProxyServer(cl) }
+        runSafe("hookNativeTcpIpStack") { hookNativeTcpIpStack(cl) }
+        runSafe("hookAutomationReceiver") { hookAutomationReceiver(cl) }
+        runSafe("hookProxyAppsFragment") { hookProxyAppsFragment(cl) }
+    }
+
+    private fun runSafe(name: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            XposedBridge.log("[AdGuardSplitProxy] $name failed: $t")
+        }
     }
 
     private fun hookApplication(cl: ClassLoader) {
-        val appClass = XposedHelpers.findClassIfExists("com.adguard.app.AdGuardApplication", cl)
-            ?: Application::class.java
-
         XposedHelpers.findAndHookMethod(
-            appClass,
+            Application::class.java,
             "onCreate",
             object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    val app = param.thisObject as? Context ?: return
+                    val app = param.thisObject as? Application ?: return
                     if (!initialized.compareAndSet(false, true)) return
 
-                    HookState.appContextRef.set(app.applicationContext)
-                    HookState.loadInitialConfig(app.applicationContext)
-                    registerNetworkMonitor(app.applicationContext, cl)
-                    registerControlReceivers(app.applicationContext, cl)
-                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready (network=${HookState.detectedNetwork.get()})")
+                    val appCtx = app.applicationContext ?: app
+                    HookState.appContextRef.set(appCtx)
+                    HookState.loadInitialConfig(appCtx)
+                    registerNetworkMonitor(appCtx, cl)
+                    registerControlReceivers(appCtx, cl)
+                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready in ${app.javaClass.name} (network=${HookState.detectedNetwork.get()})")
                 }
             }
         )
@@ -83,6 +89,7 @@ object AdGuardHook {
                 }
             }
         })
+        XposedBridge.log("[AdGuardSplitProxy] Hooked ProxyServer constructors")
     }
 
     private fun hookNativeTcpIpStack(cl: ClassLoader) {
@@ -107,6 +114,7 @@ object AdGuardHook {
                 }
             }
         })
+        XposedBridge.log("[AdGuardSplitProxy] Hooked NativeTcpIpStackImpl constructors")
     }
 
     private fun hookAutomationReceiver(cl: ClassLoader) {
@@ -131,6 +139,7 @@ object AdGuardHook {
                 }
             }
         )
+        XposedBridge.log("[AdGuardSplitProxy] Hooked AutomationReceiver.onReceive")
     }
 
     private fun hookProxyAppsFragment(cl: ClassLoader) {
@@ -139,32 +148,30 @@ object AdGuardHook {
             cl
         ) ?: return
 
-        try {
-            XposedHelpers.findAndHookMethod(
-                fragClass,
-                "onResume",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val cfg = HookState.config.get()
-                        if (!cfg.enabled || !cfg.redirectAdGuardProxyAppsScreen) return
-                        try {
-                            val frag = param.thisObject
-                            val activity = XposedHelpers.callMethod(frag, "getActivity") as? Context
-                                ?: return
-                            val launch = activity.packageManager
-                                .getLaunchIntentForPackage(Constants.MODULE_PACKAGE)
-                                ?: return
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            activity.startActivity(launch)
-                        } catch (t: Throwable) {
-                            XposedBridge.log("[AdGuardSplitProxy] Redirect failed: ${t.message}")
-                        }
+        XposedHelpers.findAndHookMethod(
+            fragClass,
+            "onViewCreated",
+            android.view.View::class.java,
+            android.os.Bundle::class.java,
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val cfg = HookState.config.get()
+                    if (!cfg.enabled || !cfg.redirectAdGuardProxyAppsScreen) return
+                    try {
+                        val frag = param.thisObject
+                        val activity = XposedHelpers.callMethod(frag, "getActivity") as? Context
+                            ?: return
+                        val launch = activity.packageManager
+                            .getLaunchIntentForPackage(Constants.MODULE_PACKAGE)
+                            ?: return
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        activity.startActivity(launch)
+                    } catch (t: Throwable) {
+                        XposedBridge.log("[AdGuardSplitProxy] Redirect failed: ${t.message}")
                     }
                 }
-            )
-        } catch (_: Throwable) {
-            // Optional UI hook; ignore if signature changes
-        }
+            }
+        )
     }
 
     private fun registerControlReceivers(context: Context, cl: ClassLoader) {
