@@ -162,8 +162,7 @@ class AppsFragment : Fragment() {
         val entries = allRawApps.asSequence()
             .filter { app ->
                 val matchesFilter = when (activeFilter) {
-                    FilterMode.ALL -> !app.isSystem || q.isNotEmpty() ||
-                        cfg.isProxiedOnWifi(app.packageName) || !cfg.isProxiedOnMobile(app.packageName)
+                    FilterMode.ALL -> !app.isSystem
                     FilterMode.WIFI_VPN -> cfg.isProxiedOnWifi(app.packageName)
                     FilterMode.MOBILE_BYPASS -> !cfg.isProxiedOnMobile(app.packageName)
                     FilterMode.SYSTEM -> app.isSystem
@@ -191,10 +190,10 @@ class AppsFragment : Fragment() {
         val ctx = context ?: return
         val active = ModuleStatus.isActive()
         val modeLabel = when {
-            !cfg.enabled -> "Подмена выключена"
-            cfg.modeOverride == ModeOverride.AUTO -> "Режим: Авто (Wi-Fi / Моб.)"
-            cfg.modeOverride == ModeOverride.WIFI -> "Режим: Принудительно Wi-Fi"
-            else -> "Режим: Принудительно Мобильная"
+            !cfg.enabled -> "Модуль выключен"
+            cfg.modeOverride == ModeOverride.AUTO -> "Режим: Авто (по спискам)"
+            cfg.modeOverride == ModeOverride.WIFI_ALL_VPN -> "Режим: Весь Wi-Fi → VPN"
+            else -> "Режим: Вся моб. → прямо"
         }
 
         if (active) {

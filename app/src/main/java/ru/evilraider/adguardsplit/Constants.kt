@@ -14,6 +14,8 @@ object Constants {
     // Module -> AdGuard hook
     const val ACTION_CONFIG_UPDATED = "ru.evilraider.adguardsplit.ACTION_CONFIG_UPDATED"
     const val ACTION_PING = "ru.evilraider.adguardsplit.ACTION_PING"
+    const val ACTION_SET_ADGUARD_PROXY_STATE =
+        "ru.evilraider.adguardsplit.ACTION_SET_ADGUARD_PROXY_STATE"
 
     // AdGuard hook -> Module
     const val ACTION_PONG = "ru.evilraider.adguardsplit.ACTION_PONG"
@@ -40,6 +42,7 @@ object Constants {
     const val EXTRA_PATCHED_COUNT = "patched_count"
     const val EXTRA_LAST_PROXY_SWITCH = "last_proxy_switch"
     const val EXTRA_EFFECTIVE_MODE = "effective_mode"
+    const val EXTRA_ADGUARD_PROXY_ENABLED = "adguard_proxy_enabled"
 
     const val NOTIF_CHANNEL_NEW_APPS = "new_apps_quarantine"
 

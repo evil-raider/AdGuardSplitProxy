@@ -179,6 +179,7 @@ object AdGuardHook {
             addAction(Constants.ACTION_CONFIG_UPDATED)
             addAction(Constants.ACTION_PING)
             addAction(Constants.ACTION_SET_MODE)
+            addAction(Constants.ACTION_SET_ADGUARD_PROXY_STATE)
         }
 
         val controlReceiver = object : BroadcastReceiver() {
@@ -210,21 +211,18 @@ object AdGuardHook {
                         applyTaskerOverride(cl, rawMode, proxyOverride)
                     }
 
-                    Constants.ACTION_PING -> {
-                        val cfg = HookState.config.get()
-                        val net = HookState.detectedNetwork.get()
-                        val effective = RoutingEngine.effectiveNetwork(cfg, net)
-                        val pong = Intent(Constants.ACTION_PONG).apply {
-                            setPackage(Constants.MODULE_PACKAGE)
-                            putExtra(Constants.EXTRA_HOOK_ACTIVE, true)
-                            putExtra(Constants.EXTRA_CURRENT_NETWORK, net.wireName)
-                            putExtra(Constants.EXTRA_EFFECTIVE_MODE, effective.wireName)
-                            putExtra(Constants.EXTRA_PATCHED_COUNT, HookState.patchedCheckerCount.get())
-                            putExtra(Constants.EXTRA_LAST_PROXY_SWITCH, HookState.lastProxySwitch.get())
+                    Constants.ACTION_SET_ADGUARD_PROXY_STATE -> {
+                        val desired = intent.getBooleanExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, true)
+                        val appCtx = ctx.applicationContext ?: ctx
+                        AdGuardProxySwitcher.setProxyEnabledAsync(cl, desired) { actualState ->
+                            sendPong(appCtx, actualState)
                         }
-                        try {
-                            ctx.sendBroadcast(pong)
-                        } catch (_: Throwable) {
+                    }
+
+                    Constants.ACTION_PING -> {
+                        val appCtx = ctx.applicationContext ?: ctx
+                        AdGuardProxySwitcher.readProxyEnabledAsync(cl) { proxyEnabled ->
+                            sendPong(appCtx, proxyEnabled)
                         }
                     }
                 }
@@ -271,14 +269,40 @@ object AdGuardHook {
         registerExported(context, pkgReceiver, pkgFilter)
     }
 
+    private fun sendPong(ctx: Context, adGuardProxyEnabled: Boolean?) {
+        val cfg = HookState.config.get()
+        val net = HookState.detectedNetwork.get()
+        val effectiveDesc = RoutingEngine.describeEffectiveRule(cfg, net)
+        val proxyStateInt = when (adGuardProxyEnabled) {
+            true -> 1
+            false -> 0
+            null -> -1
+        }
+        val pong = Intent(Constants.ACTION_PONG).apply {
+            setPackage(Constants.MODULE_PACKAGE)
+            putExtra(Constants.EXTRA_HOOK_ACTIVE, true)
+            putExtra(Constants.EXTRA_CURRENT_NETWORK, net.wireName)
+            putExtra(Constants.EXTRA_EFFECTIVE_MODE, effectiveDesc)
+            putExtra(Constants.EXTRA_PATCHED_COUNT, HookState.patchedCheckerCount.get())
+            putExtra(Constants.EXTRA_LAST_PROXY_SWITCH, HookState.lastProxySwitch.get())
+            putExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, proxyStateInt)
+        }
+        try {
+            ctx.sendBroadcast(pong)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun applyTaskerOverride(cl: ClassLoader, rawMode: String?, proxyOverride: String?) {
         val current = HookState.config.get()
         val updated = when (rawMode) {
             "off", "disable", "disabled", "passthrough" -> current.copy(enabled = false)
             "on", "enable", "enabled" -> current.copy(enabled = true)
             "auto" -> current.copy(enabled = true, modeOverride = ModeOverride.AUTO)
-            "wifi", "wi-fi", "wlan" -> current.copy(enabled = true, modeOverride = ModeOverride.WIFI)
-            "mobile", "cellular", "cell" -> current.copy(enabled = true, modeOverride = ModeOverride.MOBILE)
+            "wifi_all_vpn", "wifi", "wi-fi", "wlan" ->
+                current.copy(enabled = true, modeOverride = ModeOverride.WIFI_ALL_VPN)
+            "mobile_all_direct", "mobile", "cellular", "cell" ->
+                current.copy(enabled = true, modeOverride = ModeOverride.MOBILE_ALL_DIRECT)
             else -> current
         }
         HookState.config.set(updated)

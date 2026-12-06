@@ -28,15 +28,40 @@
                     android:id="@+id/switchEnabled"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Включить подмену списков AdGuard"
+                    android:text="Включить модуль: подмену списков AdGuard"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:alpha="0.15"
+                    android:background="?android:attr/textColorPrimary" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAdGuardProxy"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Прокси в AdGuard (главный рубильник)"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/adGuardProxyStateText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Режим выбора списка"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.78"
+                    android:text="Дублирует тумблер «Прокси» внутри AdGuard. Если выключить — весь трафик пойдёт напрямую, мимо VPN."
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Режим маршрутизации"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -54,24 +79,39 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Авто" />
+                        android:paddingHorizontal="6dp"
+                        android:text="Авто"
+                        android:textSize="12sp" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnModeWifi"
                         style="?attr/materialButtonOutlinedStyle"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Wi-Fi" />
+                        android:layout_weight="1.25"
+                        android:paddingHorizontal="6dp"
+                        android:text="Wi-Fi → VPN"
+                        android:textSize="12sp" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnModeMobile"
                         style="?attr/materialButtonOutlinedStyle"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Моб." />
+                        android:layout_weight="1.35"
+                        android:paddingHorizontal="6dp"
+                        android:text="Моб. → прямо"
+                        android:textSize="12sp" />
                 </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                <TextView
+                    android:id="@+id/modeDescText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:alpha="0.78"
+                    android:text="По спискам: на Wi-Fi — белый список, на мобильной — чёрный."
+                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/hookDiagText"
@@ -230,9 +270,17 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="Системные / неизвестные UID (uid ≤ 0)"
+                    android:text="Служебные сокеты без приложения (root / uid ≤ 0)"
                     android:textSize="13sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:alpha="0.78"
+                    android:text="Это не системные приложения (они настраиваются во вкладке «Приложения»), а низкоуровневые соединения ядра и root, у которых Android не отдаёт имя пакета."
+                    android:textSize="12sp" />
 
                 <RadioGroup
                     android:id="@+id/radioSystemUid"
@@ -244,7 +292,7 @@
                         android:id="@+id/rbSysBypassWifi"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="На Wi-Fi напрямую, на мобильной как в AdGuard" />
+                        android:text="На Wi-Fi напрямую, на мобильной — как в AdGuard без вмешательства модуля" />
 
                     <RadioButton
                         android:id="@+id/rbSysAlwaysBypass"
@@ -256,7 +304,7 @@
                         android:id="@+id/rbSysAdGuardDefault"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Оставить поведение AdGuard" />
+                        android:text="Как в AdGuard без вмешательства модуля" />
                 </RadioGroup>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -320,9 +368,17 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Резервная копия списков (JSON)"
+                    android:text="Резервная копия списков и настроек (JSON)"
                     android:textSize="15sp"
                     android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:alpha="0.78"
+                    android:text="Сохраняет оба списка приложений и все настройки модуля (режим, карантин, имена прокси и т.д.)."
+                    android:textSize="12sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"

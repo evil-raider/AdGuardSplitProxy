@@ -116,4 +116,15 @@ object ConfigStore {
         } catch (_: Throwable) {
         }
     }
+
+    fun sendAdGuardProxyStateToAdGuard(context: Context, enabled: Boolean) {
+        val intent = Intent(Constants.ACTION_SET_ADGUARD_PROXY_STATE).apply {
+            setPackage(Constants.ADGUARD_PACKAGE)
+            putExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, enabled)
+        }
+        try {
+            context.applicationContext.sendBroadcast(intent)
+        } catch (_: Throwable) {
+        }
+    }
 }

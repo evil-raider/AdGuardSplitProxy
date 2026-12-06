@@ -87,7 +87,7 @@ class SettingsFragment : Fragment() {
             Action:  ${Constants.ACTION_SET_MODE}
             Package: ${Constants.MODULE_PACKAGE}
             Target:  Broadcast Receiver
-            Extra 1: mode:auto   (или wifi / mobile / off)
+            Extra 1: mode:auto   (или wifi_all_vpn / mobile_all_direct / off)
             Extra 2: proxy:FlClash-WiFi   (опционально)
         """.trimIndent()
         binding.taskerInfoText.text = taskerCheatSheet
@@ -99,14 +99,22 @@ class SettingsFragment : Fragment() {
             ConfigStore.update(requireContext()) { it.copy(enabled = isChecked) }
         }
 
+        binding.switchAdGuardProxy.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressListeners) return@setOnCheckedChangeListener
+            binding.adGuardProxyStateText.text =
+                if (isChecked) "Включаю прокси в AdGuard…" else "Выключаю прокси в AdGuard…"
+            ConfigStore.sendAdGuardProxyStateToAdGuard(requireContext(), isChecked)
+        }
+
         binding.modeToggleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (suppressListeners || !isChecked) return@addOnButtonCheckedListener
             val nextMode = when (checkedId) {
-                R.id.btnModeWifi -> ModeOverride.WIFI
-                R.id.btnModeMobile -> ModeOverride.MOBILE
+                R.id.btnModeWifi -> ModeOverride.WIFI_ALL_VPN
+                R.id.btnModeMobile -> ModeOverride.MOBILE_ALL_DIRECT
                 else -> ModeOverride.AUTO
             }
             ConfigStore.update(requireContext()) { it.copy(modeOverride = nextMode) }
+            updateModeDescription(nextMode)
         }
 
         binding.switchQuarantine.setOnCheckedChangeListener { _, isChecked ->
@@ -181,11 +189,29 @@ class SettingsFragment : Fragment() {
                 val eff = intent.getStringExtra(Constants.EXTRA_EFFECTIVE_MODE) ?: "?"
                 val patched = intent.getIntExtra(Constants.EXTRA_PATCHED_COUNT, 0)
                 val lastProxy = intent.getStringExtra(Constants.EXTRA_LAST_PROXY_SWITCH).orEmpty()
+                val proxyState = intent.getIntExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, -1)
+
+                val proxyStateLabel = when (proxyState) {
+                    1 -> "ВКЛ"
+                    0 -> "ВЫКЛ"
+                    else -> "неизвестно"
+                }
+                if (proxyState == 0 || proxyState == 1) {
+                    suppressListeners = true
+                    try {
+                        binding.switchAdGuardProxy.isChecked = proxyState == 1
+                    } finally {
+                        suppressListeners = false
+                    }
+                    binding.adGuardProxyStateText.text =
+                        "Сейчас в AdGuard: $proxyStateLabel. Дублирует тумблер «Прокси» внутри AdGuard (если выключить — всё идёт напрямую)."
+                }
+
                 val proxyInfo = if (lastProxy.isNotBlank()) "\nПоследний прокси: $lastProxy" else ""
                 binding.hookDiagText.text =
                     "Связь с AdGuard установлена!\n" +
-                        "Обнаруженная сеть: $net • Активный профиль: $eff\n" +
-                        "Пропатчено PermissionsChecker: $patched$proxyInfo"
+                        "Сеть: $net • Правило: $eff\n" +
+                        "Прокси в AdGuard: $proxyStateLabel • Пропатчено: $patched$proxyInfo"
             }
         }
         pongReceiver = receiver
@@ -196,6 +222,8 @@ class SettingsFragment : Fragment() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             requireContext().registerReceiver(receiver, filter)
         }
+        // Auto-sync AdGuard's live proxy toggle state whenever Settings opens
+        ConfigStore.sendPingToAdGuard(requireContext())
     }
 
     override fun onStop() {
@@ -209,16 +237,28 @@ class SettingsFragment : Fragment() {
         pongReceiver = null
     }
 
+    private fun updateModeDescription(mode: ModeOverride) {
+        binding.modeDescText.text = when (mode) {
+            ModeOverride.AUTO ->
+                "По спискам: на Wi-Fi — белый список (только отмеченные через VPN), на мобильной — чёрный (всё через VPN, кроме исключений)."
+            ModeOverride.WIFI_ALL_VPN ->
+                "Весь Wi-Fi идёт через VPN. На мобильной сети продолжает работать обычный чёрный список."
+            ModeOverride.MOBILE_ALL_DIRECT ->
+                "Вся мобильная сеть идёт напрямую без VPN. На Wi-Fi продолжает работать обычный белый список."
+        }
+    }
+
     private fun bindConfig(cfg: SplitConfig) {
         suppressListeners = true
         try {
             binding.switchEnabled.isChecked = cfg.enabled
             val modeBtn = when (cfg.modeOverride) {
-                ModeOverride.WIFI -> R.id.btnModeWifi
-                ModeOverride.MOBILE -> R.id.btnModeMobile
+                ModeOverride.WIFI_ALL_VPN -> R.id.btnModeWifi
+                ModeOverride.MOBILE_ALL_DIRECT -> R.id.btnModeMobile
                 ModeOverride.AUTO -> R.id.btnModeAuto
             }
             binding.modeToggleGroup.check(modeBtn)
+            updateModeDescription(cfg.modeOverride)
             binding.switchQuarantine.isChecked = cfg.quarantineNewApps
             binding.switchAutoProxy.isChecked = cfg.autoSwitchProxy
             binding.editWifiProxy.setText(cfg.wifiProxyName)

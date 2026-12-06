@@ -58,18 +58,29 @@ class RoutingEngineTest {
     }
 
     @Test
-    fun modeOverridesTakePrecedenceOverDetectedNetwork() {
-        val cfg = SplitConfig(
+    fun modeOverridesWorkForWifiAllVpnAndMobileAllDirect() {
+        val wifiAll = SplitConfig(
             enabled = true,
-            modeOverride = ModeOverride.WIFI,
+            modeOverride = ModeOverride.WIFI_ALL_VPN,
             wifiWhitelist = setOf("com.a"),
-            mobileBlacklist = emptySet()
+            mobileBlacklist = setOf("ru.bank")
         )
-        // Even if physical network is MOBILE, forced WIFI mode applies whitelist
-        assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10300, arrayOf("com.b")))
-        assertEquals(true, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10301, arrayOf("com.a")))
+        // On Wi-Fi: ALL apps go through VPN (even if not in whitelist)
+        assertEquals(true, RoutingEngine.shouldProxy(wifiAll, NetworkKind.WIFI, 10300, arrayOf("com.b")))
+        assertEquals(true, RoutingEngine.shouldProxy(wifiAll, NetworkKind.WIFI, 10301, arrayOf("ru.bank")))
+        // On Mobile: normal mobile blacklist still applies
+        assertEquals(false, RoutingEngine.shouldProxy(wifiAll, NetworkKind.MOBILE, 10301, arrayOf("ru.bank")))
+        assertEquals(true, RoutingEngine.shouldProxy(wifiAll, NetworkKind.MOBILE, 10300, arrayOf("com.b")))
 
-        val disabled = cfg.copy(enabled = false)
+        val mobileDirect = wifiAll.copy(modeOverride = ModeOverride.MOBILE_ALL_DIRECT)
+        // On Mobile: ALL apps go direct (even if not in blacklist)
+        assertEquals(false, RoutingEngine.shouldProxy(mobileDirect, NetworkKind.MOBILE, 10300, arrayOf("com.b")))
+        assertEquals(false, RoutingEngine.shouldProxy(mobileDirect, NetworkKind.MOBILE, 10302, arrayOf("com.a")))
+        // On Wi-Fi: normal Wi-Fi whitelist still applies
+        assertEquals(true, RoutingEngine.shouldProxy(mobileDirect, NetworkKind.WIFI, 10302, arrayOf("com.a")))
+        assertEquals(false, RoutingEngine.shouldProxy(mobileDirect, NetworkKind.WIFI, 10300, arrayOf("com.b")))
+
+        val disabled = wifiAll.copy(enabled = false)
         assertNull(RoutingEngine.shouldProxy(disabled, NetworkKind.WIFI, 10300, arrayOf("com.b")))
     }
 
@@ -97,7 +108,7 @@ class RoutingEngineTest {
     fun configJsonRoundTripPreservesAllFields() {
         val original = SplitConfig(
             enabled = true,
-            modeOverride = ModeOverride.MOBILE,
+            modeOverride = ModeOverride.MOBILE_ALL_DIRECT,
             wifiWhitelist = setOf("com.one", "com.two"),
             mobileBlacklist = setOf("ru.bank"),
             knownPackages = setOf("com.one", "ru.bank"),
@@ -113,6 +124,7 @@ class RoutingEngineTest {
         assertEquals(original, restored)
         assertTrue(restored.isProxiedOnWifi("com.one"))
         assertFalse(restored.isProxiedOnMobile("ru.bank"))
-        assertEquals("FlClash-Mobile", RoutingEngine.targetProxyName(restored, NetworkKind.WIFI))
+        assertEquals("FlClash-WiFi", RoutingEngine.targetProxyName(restored, NetworkKind.WIFI))
+        assertEquals("FlClash-Mobile", RoutingEngine.targetProxyName(restored, NetworkKind.MOBILE))
     }
 }

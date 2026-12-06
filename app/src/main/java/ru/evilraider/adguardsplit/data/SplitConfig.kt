@@ -18,13 +18,13 @@ enum class NetworkKind(val wireName: String) {
 
 enum class ModeOverride(val wireName: String) {
     AUTO("auto"),
-    WIFI("wifi"),
-    MOBILE("mobile");
+    WIFI_ALL_VPN("wifi_all_vpn"),
+    MOBILE_ALL_DIRECT("mobile_all_direct");
 
     companion object {
         fun fromWire(value: String?): ModeOverride = when (value?.trim()?.lowercase()) {
-            "wifi", "wi-fi", "wlan" -> WIFI
-            "mobile", "cellular", "cell" -> MOBILE
+            "wifi_all_vpn", "wifi", "wi-fi", "wlan" -> WIFI_ALL_VPN
+            "mobile_all_direct", "mobile", "cellular", "cell" -> MOBILE_ALL_DIRECT
             else -> AUTO
         }
     }

@@ -5,14 +5,14 @@ import java.lang.reflect.Method
 import java.util.concurrent.Executors
 
 /**
- * Triggers AdGuard's built-in "proxy_default" automation action directly inside
- * the AdGuard process (no automation password required and no toast spam).
+ * Triggers AdGuard's built-in automation actions ("proxy_default", "proxy_state")
+ * directly inside the AdGuard process (no automation password required and no toast spam).
  *
  * Discovery path (independent of R8 names):
  * 1. Instantiate public non-obfuscated `com.adguard.android.receiver.AutomationReceiver`
  * 2. Read its Kotlin Lazy field holding `AutomationManager`
- * 3. Inside `AutomationManager`, find the `Map` containing key `"proxy_default"`
- * 4. Invoke the `(String) -> String` method on the `"proxy_default"` handler with the proxy name/spec
+ * 3. Inside `AutomationManager`, find the `Map` containing keys `"proxy_default"` / `"proxy_state"`
+ * 4. Invoke the `(String) -> String` method on the handler
  */
 object AdGuardProxySwitcher {
 
@@ -28,7 +28,7 @@ object AdGuardProxySwitcher {
 
         executor.execute {
             try {
-                val ok = invokeProxyDefault(classLoader, trimmed)
+                val ok = invokeAutomationHandler(classLoader, "proxy_default", trimmed)
                 if (ok) {
                     lastRequestedProxy = trimmed
                     HookState.lastProxySwitch.set(trimmed)
@@ -42,15 +42,103 @@ object AdGuardProxySwitcher {
         }
     }
 
+    /**
+     * Toggles AdGuard's main "Proxy" switch (same path as AdGuard's UI & official "proxy_state" automation).
+     */
+    fun setProxyEnabledAsync(
+        classLoader: ClassLoader,
+        enabled: Boolean,
+        onComplete: ((Boolean?) -> Unit)? = null
+    ) {
+        executor.execute {
+            try {
+                val ok = invokeAutomationHandler(classLoader, "proxy_state", enabled.toString())
+                val actual = readProxyEnabledInternal(classLoader) ?: if (ok) enabled else null
+                XposedBridge.log(
+                    "[AdGuardSplitProxy] Set AdGuard proxy_state=$enabled (ok=$ok, actual=$actual)"
+                )
+                onComplete?.invoke(actual)
+            } catch (t: Throwable) {
+                XposedBridge.log("[AdGuardSplitProxy] Error toggling AdGuard proxy_state=$enabled: $t")
+                onComplete?.invoke(null)
+            }
+        }
+    }
+
+    /**
+     * Reads AdGuard's current Outbound Proxy ON/OFF state asynchronously.
+     */
+    fun readProxyEnabledAsync(classLoader: ClassLoader, onComplete: (Boolean?) -> Unit) {
+        executor.execute {
+            val state = try {
+                readProxyEnabledInternal(classLoader)
+            } catch (t: Throwable) {
+                XposedBridge.log("[AdGuardSplitProxy] Error reading AdGuard proxy state: $t")
+                null
+            }
+            onComplete(state)
+        }
+    }
+
     fun resetLastSwitched() {
         lastRequestedProxy = null
     }
 
-    private fun invokeProxyDefault(classLoader: ClassLoader, proxyExtra: String): Boolean {
+    private fun invokeAutomationHandler(
+        classLoader: ClassLoader,
+        actionKey: String,
+        extra: String
+    ): Boolean {
+        val handler = findAutomationHandler(classLoader, actionKey) ?: return false
+        val invokeMethod = findStringToStringMethod(handler.javaClass) ?: return false
+        invokeMethod.invoke(handler, extra)
+        return true
+    }
+
+    /**
+     * Reads current OutboundProxy enabled state from OutboundProxyManagerImpl held inside the
+     * `"proxy_state"` automation handler via its public non-obfuscated `ParamsForProtection` return type.
+     */
+    private fun readProxyEnabledInternal(classLoader: ClassLoader): Boolean? {
+        val handler = findAutomationHandler(classLoader, "proxy_state") ?: return null
+        for (field in handler.javaClass.declaredFields) {
+            field.isAccessible = true
+            val owner = field.get(handler) ?: continue
+            if (owner is String) continue
+
+            val paramsMethod = findParamsForProtectionMethod(owner.javaClass) ?: continue
+            val paramsObj = paramsMethod.invoke(owner, false) ?: continue
+            for (pf in paramsObj.javaClass.declaredFields) {
+                if (pf.type.simpleName.contains("OutboundProxyParams")) {
+                    pf.isAccessible = true
+                    return pf.get(paramsObj) != null
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findParamsForProtectionMethod(clazz: Class<*>): Method? {
+        var c: Class<*>? = clazz
+        while (c != null && c != Any::class.java) {
+            for (m in c.declaredMethods) {
+                if (m.parameterCount == 1 &&
+                    m.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                    m.returnType.simpleName.contains("ParamsForProtection")
+                ) {
+                    m.isAccessible = true
+                    return m
+                }
+            }
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun findAutomationHandler(classLoader: ClassLoader, actionKey: String): Any? {
         val receiverClass = classLoader.loadClass("com.adguard.android.receiver.AutomationReceiver")
         val receiver = receiverClass.getDeclaredConstructor().newInstance()
 
-        // Find Lazy field whose getValue() returns AutomationManager (an object holding Map with "proxy_default")
         for (field in receiverClass.declaredFields) {
             field.isAccessible = true
             val lazyObj = field.get(receiver) ?: continue
@@ -61,12 +149,10 @@ object AdGuardProxySwitcher {
                 null
             } ?: continue
 
-            val handler = findProxyDefaultHandler(manager) ?: continue
-            val invokeMethod = findStringToStringMethod(handler.javaClass) ?: continue
-            invokeMethod.invoke(handler, proxyExtra)
-            return true
+            val handler = findHandlerInManager(manager, actionKey)
+            if (handler != null) return handler
         }
-        return false
+        return null
     }
 
     private fun findZeroArgGetValue(clazz: Class<*>): Method? {
@@ -77,14 +163,14 @@ object AdGuardProxySwitcher {
         }
     }
 
-    private fun findProxyDefaultHandler(manager: Any): Any? {
+    private fun findHandlerInManager(manager: Any, actionKey: String): Any? {
         var c: Class<*>? = manager.javaClass
         while (c != null && c != Any::class.java) {
             for (f in c.declaredFields) {
                 if (!Map::class.java.isAssignableFrom(f.type)) continue
                 f.isAccessible = true
                 val map = f.get(manager) as? Map<*, *> ?: continue
-                val handler = map["proxy_default"]
+                val handler = map[actionKey]
                 if (handler != null) return handler
             }
             c = c.superclass
@@ -94,8 +180,8 @@ object AdGuardProxySwitcher {
 
     private fun findStringToStringMethod(clazz: Class<*>): Method? {
         // Handler implements InterfaceC3646a.InterfaceC1474a:
-        // - String a(String extra)   <-- executes proxy_default
-        // - String b()               <-- returns extraKey ("server")
+        // - String a(String extra)   <-- executes action
+        // - String b()               <-- returns extraKey ("server" / "enable")
         for (m in clazz.declaredMethods) {
             if (m.parameterCount == 1 &&
                 m.parameterTypes[0] == String::class.java &&
