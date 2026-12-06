@@ -222,7 +222,11 @@ class SettingsFragment : Fragment() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             requireContext().registerReceiver(receiver, filter)
         }
-        // Auto-sync AdGuard's live proxy toggle state whenever Settings opens
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Auto-sync AdGuard's live proxy toggle state whenever Settings becomes visible
         ConfigStore.sendPingToAdGuard(requireContext())
     }
 

@@ -2,6 +2,7 @@ package ru.evilraider.adguardsplit.xposed
 
 import de.robv.android.xposed.XposedBridge
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.Executors
 
 /**
@@ -97,23 +98,28 @@ object AdGuardProxySwitcher {
 
     /**
      * Reads current OutboundProxy enabled state from OutboundProxyManagerImpl held inside the
-     * `"proxy_state"` automation handler via its public non-obfuscated `ParamsForProtection` return type.
+     * `"proxy_state"` automation handler.
+     *
+     * Matches `ParamsForProtection b(boolean integrationEnabled)` structurally (immune to R8 names):
+     * the sole `(boolean)` method returning a 2-field data class `(OutboundProxyParams?, Map)`.
      */
     private fun readProxyEnabledInternal(classLoader: ClassLoader): Boolean? {
         val handler = findAutomationHandler(classLoader, "proxy_state") ?: return null
         for (field in handler.javaClass.declaredFields) {
+            if (Modifier.isStatic(field.modifiers)) continue
             field.isAccessible = true
             val owner = field.get(handler) ?: continue
             if (owner is String) continue
 
             val paramsMethod = findParamsForProtectionMethod(owner.javaClass) ?: continue
             val paramsObj = paramsMethod.invoke(owner, false) ?: continue
-            for (pf in paramsObj.javaClass.declaredFields) {
-                if (pf.type.simpleName.contains("OutboundProxyParams")) {
-                    pf.isAccessible = true
-                    return pf.get(paramsObj) != null
-                }
-            }
+            val nonStaticFields = paramsObj.javaClass.declaredFields
+                .filter { !Modifier.isStatic(it.modifiers) }
+            val proxyParamsField = nonStaticFields
+                .firstOrNull { !Map::class.java.isAssignableFrom(it.type) }
+                ?: continue
+            proxyParamsField.isAccessible = true
+            return proxyParamsField.get(paramsObj) != null
         }
         return null
     }
@@ -122,10 +128,15 @@ object AdGuardProxySwitcher {
         var c: Class<*>? = clazz
         while (c != null && c != Any::class.java) {
             for (m in c.declaredMethods) {
-                if (m.parameterCount == 1 &&
-                    m.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
-                    m.returnType.simpleName.contains("ParamsForProtection")
-                ) {
+                if (m.parameterCount != 1 || m.parameterTypes[0] != Boolean::class.javaPrimitiveType) {
+                    continue
+                }
+                val rt = m.returnType
+                if (rt.isPrimitive || rt == Void.TYPE || rt == String::class.java) continue
+                val nonStaticFields = rt.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+                val hasMapField = nonStaticFields.any { Map::class.java.isAssignableFrom(it.type) }
+                val hasNonMapField = nonStaticFields.any { !Map::class.java.isAssignableFrom(it.type) }
+                if (nonStaticFields.size == 2 && hasMapField && hasNonMapField) {
                     m.isAccessible = true
                     return m
                 }
