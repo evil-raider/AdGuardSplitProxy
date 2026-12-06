@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AdGuard Split Proxy</string>
+    <string name="xposed_description">Раздельные списки проксируемых приложений в AdGuard для Wi-Fi (белый список) и мобильной сети (чёрный список) + карантин новых приложений</string>
+
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_settings">Настройки</string>
+
+    <string name="status_module_active">LSPosed-модуль активен</string>
+    <string name="status_module_inactive">Модуль не активен в LSPosed! Включите его для AdGuard и перезапустите AdGuard.</string>
+
+    <string name="search_hint">Поиск по названию или пакету…</string>
+    <string name="filter_all">Все</string>
+    <string name="filter_wifi_vpn">Wi-Fi VPN</string>
+    <string name="filter_mobile_bypass">Моб. без VPN</string>
+    <string name="filter_system">Системные</string>
+
+    <string name="col_wifi">Wi-Fi</string>
+    <string name="col_mobile">Моб.</string>
+
+    <string name="notif_channel_name">Новые приложения</string>
+    <string name="notif_channel_desc">Уведомления о новых установленных приложениях для выбора маршрута VPN</string>
+    <string name="notif_new_app_title">Новое приложение: %1$s</string>
+    <string name="notif_new_app_text">Сейчас так: Wi-Fi — не VPN, мобильная — не VPN</string>
+    <string name="notif_btn_mobile_only">VPN: только мобильная</string>
+    <string name="notif_btn_both">VPN: везде</string>
+
+    <string name="toast_set_mobile_only">%1$s: VPN только на мобильной сети</string>
+    <string name="toast_set_both">%1$s: VPN везде (Wi-Fi и мобильная)</string>
+    <string name="toast_exported">Конфигурация сохранена</string>
+    <string name="toast_imported">Конфигурация загружена</string>
+    <string name="toast_import_error">Ошибка чтения конфигурации</string>
+    <string name="toast_copied">Скопировано в буфер обмена</string>
+</resources>

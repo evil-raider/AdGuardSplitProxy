@@ -1,0 +1,52 @@
+package ru.evilraider.adguardsplit
+
+object Constants {
+    const val ADGUARD_PACKAGE = "com.adguard.android"
+    const val ADGUARD_DNS_PSEUDO_PACKAGE = "com.adguard.dns"
+    const val MODULE_PACKAGE = "ru.evilraider.adguardsplit"
+
+    const val PREFS_NAME = "split_proxy_prefs"
+    const val KEY_CONFIG_JSON = "config_json"
+
+    const val PROVIDER_AUTHORITY = "ru.evilraider.adguardsplit.provider"
+    const val PROVIDER_METHOD_GET_CONFIG = "get_config"
+
+    // Module -> AdGuard hook
+    const val ACTION_CONFIG_UPDATED = "ru.evilraider.adguardsplit.ACTION_CONFIG_UPDATED"
+    const val ACTION_PING = "ru.evilraider.adguardsplit.ACTION_PING"
+
+    // AdGuard hook -> Module
+    const val ACTION_PONG = "ru.evilraider.adguardsplit.ACTION_PONG"
+    const val ACTION_PACKAGE_INSTALLED_FROM_HOOK =
+        "ru.evilraider.adguardsplit.ACTION_PACKAGE_INSTALLED_FROM_HOOK"
+
+    // Tasker / External -> Module or AdGuard AutomationReceiver
+    const val ACTION_SET_MODE = "ru.evilraider.adguardsplit.SET_MODE"
+    const val ACTION_SYNC = "ru.evilraider.adguardsplit.SYNC"
+    const val AUTOMATION_ACTION_SPLIT_MODE = "split_mode"
+
+    // Notification buttons
+    const val ACTION_NOTIF_MOBILE_ONLY = "ru.evilraider.adguardsplit.NOTIF_MOBILE_ONLY"
+    const val ACTION_NOTIF_BOTH = "ru.evilraider.adguardsplit.NOTIF_BOTH"
+
+    // Extras
+    const val EXTRA_CONFIG_JSON = "config_json"
+    const val EXTRA_MODE = "mode"
+    const val EXTRA_PROXY = "proxy"
+    const val EXTRA_PACKAGE_NAME = "package_name"
+    const val EXTRA_NOTIFICATION_ID = "notification_id"
+    const val EXTRA_HOOK_ACTIVE = "hook_active"
+    const val EXTRA_CURRENT_NETWORK = "current_network"
+    const val EXTRA_PATCHED_COUNT = "patched_count"
+    const val EXTRA_LAST_PROXY_SWITCH = "last_proxy_switch"
+    const val EXTRA_EFFECTIVE_MODE = "effective_mode"
+
+    const val NOTIF_CHANNEL_NEW_APPS = "new_apps_quarantine"
+
+    /** Packages that must never be forced through outbound proxy to prevent loops. */
+    val PROTECTED_DIRECT_PACKAGES = setOf(
+        ADGUARD_PACKAGE,
+        ADGUARD_DNS_PSEUDO_PACKAGE,
+        MODULE_PACKAGE
+    )
+}

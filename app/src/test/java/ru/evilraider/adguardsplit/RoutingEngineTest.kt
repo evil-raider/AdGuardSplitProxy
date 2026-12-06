@@ -1,0 +1,118 @@
+package ru.evilraider.adguardsplit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import ru.evilraider.adguardsplit.data.ModeOverride
+import ru.evilraider.adguardsplit.data.NetworkKind
+import ru.evilraider.adguardsplit.data.RoutingEngine
+import ru.evilraider.adguardsplit.data.SplitConfig
+import ru.evilraider.adguardsplit.data.SystemUidPolicy
+
+class RoutingEngineTest {
+
+    @Test
+    fun wifiUsesWhitelistAndMobileUsesBlacklist() {
+        val cfg = SplitConfig(
+            enabled = true,
+            modeOverride = ModeOverride.AUTO,
+            wifiWhitelist = setOf("com.youtube.app"),
+            mobileBlacklist = setOf("ru.sberbank.app")
+        )
+
+        // Wi-Fi: only whitelisted app goes through proxy
+        assertEquals(true, RoutingEngine.shouldProxy(cfg, NetworkKind.WIFI, 10100, arrayOf("com.youtube.app")))
+        assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.WIFI, 10101, arrayOf("com.browser.app")))
+        assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.WIFI, 10102, arrayOf("ru.sberbank.app")))
+
+        // Mobile: everything EXCEPT blacklisted app goes through proxy
+        assertEquals(true, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10100, arrayOf("com.youtube.app")))
+        assertEquals(true, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10101, arrayOf("com.browser.app")))
+        assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10102, arrayOf("ru.sberbank.app")))
+    }
+
+    @Test
+    fun quarantinedNewAppBypassesVpnOnBothNetworksUntilUserChooses() {
+        val initial = SplitConfig(enabled = true, quarantineNewApps = true)
+        val quarantined = initial.quarantinePackage("com.new.bank")
+
+        // Right after install: no VPN on Wi-Fi, no VPN on Mobile
+        assertEquals(false, RoutingEngine.shouldProxy(quarantined, NetworkKind.WIFI, 10200, arrayOf("com.new.bank")))
+        assertEquals(false, RoutingEngine.shouldProxy(quarantined, NetworkKind.MOBILE, 10200, arrayOf("com.new.bank")))
+
+        // User taps "VPN: только мобильная"
+        val mobileOnly = quarantined
+            .withWifiProxied("com.new.bank", false)
+            .withMobileProxied("com.new.bank", true)
+        assertEquals(false, RoutingEngine.shouldProxy(mobileOnly, NetworkKind.WIFI, 10200, arrayOf("com.new.bank")))
+        assertEquals(true, RoutingEngine.shouldProxy(mobileOnly, NetworkKind.MOBILE, 10200, arrayOf("com.new.bank")))
+
+        // User taps "VPN: везде"
+        val both = quarantined
+            .withWifiProxied("com.new.bank", true)
+            .withMobileProxied("com.new.bank", true)
+        assertEquals(true, RoutingEngine.shouldProxy(both, NetworkKind.WIFI, 10200, arrayOf("com.new.bank")))
+        assertEquals(true, RoutingEngine.shouldProxy(both, NetworkKind.MOBILE, 10200, arrayOf("com.new.bank")))
+    }
+
+    @Test
+    fun modeOverridesTakePrecedenceOverDetectedNetwork() {
+        val cfg = SplitConfig(
+            enabled = true,
+            modeOverride = ModeOverride.WIFI,
+            wifiWhitelist = setOf("com.a"),
+            mobileBlacklist = emptySet()
+        )
+        // Even if physical network is MOBILE, forced WIFI mode applies whitelist
+        assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10300, arrayOf("com.b")))
+        assertEquals(true, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10301, arrayOf("com.a")))
+
+        val disabled = cfg.copy(enabled = false)
+        assertNull(RoutingEngine.shouldProxy(disabled, NetworkKind.WIFI, 10300, arrayOf("com.b")))
+    }
+
+    @Test
+    fun protectedAdGuardPackagesAlwaysDelegateToAdGuard() {
+        val cfg = SplitConfig(enabled = true)
+        assertNull(RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10050, arrayOf(Constants.ADGUARD_PACKAGE)))
+        assertNull(RoutingEngine.shouldProxy(cfg, NetworkKind.WIFI, 10051, arrayOf(Constants.ADGUARD_DNS_PSEUDO_PACKAGE)))
+    }
+
+    @Test
+    fun systemUidPolicyBehavesAsConfigured() {
+        val bypassWifi = SplitConfig(systemUidPolicy = SystemUidPolicy.BYPASS_ON_WIFI)
+        assertEquals(false, RoutingEngine.shouldProxy(bypassWifi, NetworkKind.WIFI, 0, emptyArray()))
+        assertNull(RoutingEngine.shouldProxy(bypassWifi, NetworkKind.MOBILE, 0, emptyArray()))
+
+        val alwaysBypass = SplitConfig(systemUidPolicy = SystemUidPolicy.ALWAYS_BYPASS)
+        assertEquals(false, RoutingEngine.shouldProxy(alwaysBypass, NetworkKind.MOBILE, -1, null))
+
+        val adGuardDefault = SplitConfig(systemUidPolicy = SystemUidPolicy.ADGUARD_DEFAULT)
+        assertNull(RoutingEngine.shouldProxy(adGuardDefault, NetworkKind.WIFI, 0, emptyArray()))
+    }
+
+    @Test
+    fun configJsonRoundTripPreservesAllFields() {
+        val original = SplitConfig(
+            enabled = true,
+            modeOverride = ModeOverride.MOBILE,
+            wifiWhitelist = setOf("com.one", "com.two"),
+            mobileBlacklist = setOf("ru.bank"),
+            knownPackages = setOf("com.one", "ru.bank"),
+            quarantineNewApps = true,
+            autoSwitchProxy = true,
+            wifiProxyName = "FlClash-WiFi",
+            mobileProxyName = "FlClash-Mobile",
+            systemUidPolicy = SystemUidPolicy.ALWAYS_BYPASS,
+            redirectAdGuardProxyAppsScreen = true,
+            initialized = true
+        )
+        val restored = SplitConfig.fromJson(original.toJson(includeKnownPackages = true))
+        assertEquals(original, restored)
+        assertTrue(restored.isProxiedOnWifi("com.one"))
+        assertFalse(restored.isProxiedOnMobile("ru.bank"))
+        assertEquals("FlClash-Mobile", RoutingEngine.targetProxyName(restored, NetworkKind.WIFI))
+    }
+}

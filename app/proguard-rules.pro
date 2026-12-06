@@ -1,0 +1,2 @@
+-keep class ru.evilraider.adguardsplit.xposed.** { *; }
+-keep class ru.evilraider.adguardsplit.ModuleStatus { *; }

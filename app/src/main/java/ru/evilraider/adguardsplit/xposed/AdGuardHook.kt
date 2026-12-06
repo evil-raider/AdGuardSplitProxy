@@ -1,0 +1,381 @@
+package ru.evilraider.adguardsplit.xposed
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XC_LoadPackage
+import ru.evilraider.adguardsplit.Constants
+import ru.evilraider.adguardsplit.data.ModeOverride
+import ru.evilraider.adguardsplit.data.NetworkKind
+import ru.evilraider.adguardsplit.data.RoutingEngine
+import ru.evilraider.adguardsplit.data.SplitConfig
+import java.util.concurrent.atomic.AtomicBoolean
+
+object AdGuardHook {
+
+    private val initialized = AtomicBoolean(false)
+
+    fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
+        val cl = lpparam.classLoader
+        XposedBridge.log("[AdGuardSplitProxy] Initializing hooks in ${lpparam.packageName} (process=${lpparam.processName})")
+
+        hookApplication(cl)
+        hookProxyServer(cl)
+        hookNativeTcpIpStack(cl)
+        hookAutomationReceiver(cl)
+        hookProxyAppsFragment(cl)
+    }
+
+    private fun hookApplication(cl: ClassLoader) {
+        val appClass = XposedHelpers.findClassIfExists("com.adguard.app.AdGuardApplication", cl)
+            ?: Application::class.java
+
+        XposedHelpers.findAndHookMethod(
+            appClass,
+            "onCreate",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val app = param.thisObject as? Context ?: return
+                    if (!initialized.compareAndSet(false, true)) return
+
+                    HookState.appContextRef.set(app.applicationContext)
+                    HookState.loadInitialConfig(app.applicationContext)
+                    registerNetworkMonitor(app.applicationContext, cl)
+                    registerControlReceivers(app.applicationContext, cl)
+                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready (network=${HookState.detectedNetwork.get()})")
+                }
+            }
+        )
+    }
+
+    private fun hookProxyServer(cl: ClassLoader) {
+        val proxyServerClass =
+            XposedHelpers.findClassIfExists("com.adguard.corelibs.proxy.ProxyServer", cl)
+        if (proxyServerClass == null) {
+            XposedBridge.log("[AdGuardSplitProxy] ProxyServer class not found")
+            return
+        }
+
+        XposedBridge.hookAllConstructors(proxyServerClass, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val args = param.args ?: return
+                val ctx = args.firstOrNull { it is Context } as? Context
+                if (ctx != null) {
+                    HookState.appContextRef.compareAndSet(null, ctx.applicationContext)
+                }
+                for (arg in args) {
+                    if (arg != null && arg.javaClass.interfaces.any {
+                            it.name == "com.adguard.corelibs.proxy.ProxyServerListener"
+                        }
+                    ) {
+                        PermissionsPatcher.patchFromListener(arg, ctx ?: HookState.appContextRef.get())
+                    }
+                }
+            }
+        })
+    }
+
+    private fun hookNativeTcpIpStack(cl: ClassLoader) {
+        val stackClass =
+            XposedHelpers.findClassIfExists("com.adguard.corelibs.tcpip.NativeTcpIpStackImpl", cl)
+        if (stackClass == null) {
+            XposedBridge.log("[AdGuardSplitProxy] NativeTcpIpStackImpl class not found")
+            return
+        }
+
+        XposedBridge.hookAllConstructors(stackClass, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val args = param.args ?: return
+                val ctx = HookState.appContextRef.get()
+                for (arg in args) {
+                    if (arg != null && arg.javaClass.interfaces.any {
+                            it.name == "com.adguard.corelibs.tcpip.NativeTcpIpStackListener"
+                        }
+                    ) {
+                        PermissionsPatcher.patchFromListener(arg, ctx)
+                    }
+                }
+            }
+        })
+    }
+
+    private fun hookAutomationReceiver(cl: ClassLoader) {
+        val receiverClass =
+            XposedHelpers.findClassIfExists("com.adguard.android.receiver.AutomationReceiver", cl)
+                ?: return
+
+        XposedHelpers.findAndHookMethod(
+            receiverClass,
+            "onReceive",
+            Context::class.java,
+            Intent::class.java,
+            object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val intent = param.args[1] as? Intent ?: return
+                    if (intent.action == Constants.AUTOMATION_ACTION_SPLIT_MODE) {
+                        val rawMode = intent.getStringExtra(Constants.EXTRA_MODE)?.trim()?.lowercase()
+                        val proxyOverride = intent.getStringExtra(Constants.EXTRA_PROXY)?.trim()
+                        applyTaskerOverride(cl, rawMode, proxyOverride)
+                        param.result = null // Consume custom action so AdGuard doesn't log unknown action
+                    }
+                }
+            }
+        )
+    }
+
+    private fun hookProxyAppsFragment(cl: ClassLoader) {
+        val fragClass = XposedHelpers.findClassIfExists(
+            "com.adguard.android.ui.fragment.preferences.network.proxy.AppsOperatingThroughOutboundProxyFragment",
+            cl
+        ) ?: return
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                fragClass,
+                "onResume",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val cfg = HookState.config.get()
+                        if (!cfg.enabled || !cfg.redirectAdGuardProxyAppsScreen) return
+                        try {
+                            val frag = param.thisObject
+                            val activity = XposedHelpers.callMethod(frag, "getActivity") as? Context
+                                ?: return
+                            val launch = activity.packageManager
+                                .getLaunchIntentForPackage(Constants.MODULE_PACKAGE)
+                                ?: return
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            activity.startActivity(launch)
+                        } catch (t: Throwable) {
+                            XposedBridge.log("[AdGuardSplitProxy] Redirect failed: ${t.message}")
+                        }
+                    }
+                }
+            )
+        } catch (_: Throwable) {
+            // Optional UI hook; ignore if signature changes
+        }
+    }
+
+    private fun registerControlReceivers(context: Context, cl: ClassLoader) {
+        val controlFilter = IntentFilter().apply {
+            addAction(Constants.ACTION_CONFIG_UPDATED)
+            addAction(Constants.ACTION_PING)
+            addAction(Constants.ACTION_SET_MODE)
+        }
+
+        val controlReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent?) {
+                when (intent?.action) {
+                    Constants.ACTION_CONFIG_UPDATED -> {
+                        val json = intent.getStringExtra(Constants.EXTRA_CONFIG_JSON)
+                        if (!json.isNullOrBlank()) {
+                            val parsed = SplitConfig.fromJson(json)
+                            HookState.config.set(parsed)
+                            AdGuardProxySwitcher.resetLastSwitched()
+                            val explicitProxy = intent.getStringExtra(Constants.EXTRA_PROXY)
+                            if (!explicitProxy.isNullOrBlank()) {
+                                AdGuardProxySwitcher.switchProxyAsync(cl, explicitProxy)
+                            } else {
+                                maybeAutoSwitchProxy(cl, parsed, HookState.detectedNetwork.get())
+                            }
+                            XposedBridge.log(
+                                "[AdGuardSplitProxy] Config updated: enabled=${parsed.enabled}, " +
+                                    "mode=${parsed.modeOverride}, wifiWhitelist=${parsed.wifiWhitelist.size}, " +
+                                    "mobileBlacklist=${parsed.mobileBlacklist.size}"
+                            )
+                        }
+                    }
+
+                    Constants.ACTION_SET_MODE -> {
+                        val rawMode = intent.getStringExtra(Constants.EXTRA_MODE)?.trim()?.lowercase()
+                        val proxyOverride = intent.getStringExtra(Constants.EXTRA_PROXY)?.trim()
+                        applyTaskerOverride(cl, rawMode, proxyOverride)
+                    }
+
+                    Constants.ACTION_PING -> {
+                        val cfg = HookState.config.get()
+                        val net = HookState.detectedNetwork.get()
+                        val effective = RoutingEngine.effectiveNetwork(cfg, net)
+                        val pong = Intent(Constants.ACTION_PONG).apply {
+                            setPackage(Constants.MODULE_PACKAGE)
+                            putExtra(Constants.EXTRA_HOOK_ACTIVE, true)
+                            putExtra(Constants.EXTRA_CURRENT_NETWORK, net.wireName)
+                            putExtra(Constants.EXTRA_EFFECTIVE_MODE, effective.wireName)
+                            putExtra(Constants.EXTRA_PATCHED_COUNT, HookState.patchedCheckerCount.get())
+                            putExtra(Constants.EXTRA_LAST_PROXY_SWITCH, HookState.lastProxySwitch.get())
+                        }
+                        try {
+                            ctx.sendBroadcast(pong)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+        }
+
+        registerExported(context, controlReceiver, controlFilter)
+
+        // Package install/remove listener inside AdGuard's persistent process:
+        // 1) invalidates UID cache immediately
+        // 2) immediately quarantines newly installed packages in-memory
+        // 3) explicitly wakes our companion app (works reliably even on MIUI/HyperOS)
+        val pkgFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addDataScheme("package")
+        }
+        val pkgReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent?) {
+                HookState.invalidateUidCache()
+                if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+
+                val pkg = intent.data?.schemeSpecificPart ?: return
+                if (pkg.isBlank() || pkg in Constants.PROTECTED_DIRECT_PACKAGES) return
+
+                val cfg = HookState.config.get()
+                if (cfg.quarantineNewApps && pkg !in cfg.mobileBlacklist) {
+                    HookState.config.set(cfg.quarantinePackage(pkg))
+                    XposedBridge.log("[AdGuardSplitProxy] Quarantined newly installed package: $pkg")
+                }
+
+                // Wake companion app explicitly to persist & show shade notification
+                val wake = Intent(Constants.ACTION_PACKAGE_INSTALLED_FROM_HOOK).apply {
+                    setPackage(Constants.MODULE_PACKAGE)
+                    putExtra(Constants.EXTRA_PACKAGE_NAME, pkg)
+                }
+                try {
+                    ctx.sendBroadcast(wake)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        registerExported(context, pkgReceiver, pkgFilter)
+    }
+
+    private fun applyTaskerOverride(cl: ClassLoader, rawMode: String?, proxyOverride: String?) {
+        val current = HookState.config.get()
+        val updated = when (rawMode) {
+            "off", "disable", "disabled", "passthrough" -> current.copy(enabled = false)
+            "on", "enable", "enabled" -> current.copy(enabled = true)
+            "auto" -> current.copy(enabled = true, modeOverride = ModeOverride.AUTO)
+            "wifi", "wi-fi", "wlan" -> current.copy(enabled = true, modeOverride = ModeOverride.WIFI)
+            "mobile", "cellular", "cell" -> current.copy(enabled = true, modeOverride = ModeOverride.MOBILE)
+            else -> current
+        }
+        HookState.config.set(updated)
+        if (!proxyOverride.isNullOrEmpty()) {
+            AdGuardProxySwitcher.switchProxyAsync(cl, proxyOverride)
+        } else {
+            maybeAutoSwitchProxy(cl, updated, HookState.detectedNetwork.get())
+        }
+        XposedBridge.log("[AdGuardSplitProxy] Tasker override applied: mode=$rawMode, proxy=$proxyOverride")
+    }
+
+    private fun registerNetworkMonitor(context: Context, cl: ClassLoader) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+
+        fun refreshNetworkState() {
+            val detected = detectCurrentPhysicalNetwork(cm)
+            val prev = HookState.detectedNetwork.getAndSet(detected)
+            if (prev != detected) {
+                XposedBridge.log("[AdGuardSplitProxy] Network changed: $prev -> $detected")
+                maybeAutoSwitchProxy(cl, HookState.config.get(), detected)
+            }
+        }
+
+        // Initial detection
+        val initial = detectCurrentPhysicalNetwork(cm)
+        HookState.detectedNetwork.set(initial)
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = refreshNetworkState()
+            override fun onLost(network: Network) = refreshNetworkState()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
+                refreshNetworkState()
+        }
+
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+        } catch (t: Throwable) {
+            XposedBridge.log("[AdGuardSplitProxy] DefaultNetworkCallback error: ${t.message}")
+        }
+
+        // Secondary Wi-Fi watcher to guarantee instant updates even when activeNetwork is TRANSPORT_VPN
+        try {
+            val wifiRequest = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(wifiRequest, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = refreshNetworkState()
+                override fun onLost(network: Network) = refreshNetworkState()
+            })
+        } catch (t: Throwable) {
+            XposedBridge.log("[AdGuardSplitProxy] Wifi NetworkCallback error: ${t.message}")
+        }
+    }
+
+    /**
+     * Detects whether the phone is currently on Wi-Fi or Mobile data,
+     * safely handling Android's TRANSPORT_VPN active network.
+     */
+    @Suppress("DEPRECATION")
+    private fun detectCurrentPhysicalNetwork(cm: ConnectivityManager): NetworkKind {
+        try {
+            val active = cm.activeNetwork
+            val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
+            if (activeCaps != null) {
+                val hasWifi = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                val hasCell = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                if (hasWifi && !hasCell) return NetworkKind.WIFI
+                if (hasCell && !hasWifi) return NetworkKind.MOBILE
+                if (hasWifi) return NetworkKind.WIFI
+            }
+
+            // Fallback: inspect non-VPN physical networks with internet capability
+            var hasWifiInternet = false
+            var hasCellularInternet = false
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    hasWifiInternet = true
+                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                    hasCellularInternet = true
+                }
+            }
+            if (hasWifiInternet) return NetworkKind.WIFI
+            if (hasCellularInternet) return NetworkKind.MOBILE
+        } catch (_: Throwable) {
+        }
+        return NetworkKind.MOBILE
+    }
+
+    private fun maybeAutoSwitchProxy(cl: ClassLoader, config: SplitConfig, network: NetworkKind) {
+        val target = RoutingEngine.targetProxyName(config, network) ?: return
+        AdGuardProxySwitcher.switchProxyAsync(cl, target)
+    }
+
+    private fun registerExported(context: Context, receiver: BroadcastReceiver, filter: IntentFilter) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter)
+        }
+    }
+}
