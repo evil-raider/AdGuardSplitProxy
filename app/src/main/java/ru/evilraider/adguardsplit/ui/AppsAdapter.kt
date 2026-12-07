@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.util.LruCache
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
@@ -52,6 +53,7 @@ class AppsAdapter(
         holder.boundPackage = item.packageName
         b.appName.text = item.label
         b.appPackage.text = item.packageName
+        b.appBypassWarn.visibility = if (item.adGuardBypassed) View.VISIBLE else View.GONE
 
         val cached = iconCache.get(item.packageName)
         if (cached != null) {
@@ -80,17 +82,21 @@ class AppsAdapter(
         val wifiActiveBg = ContextCompat.getColor(ctx, R.color.wifi_active)
         val mobileActiveBg = ContextCompat.getColor(ctx, R.color.mobile_active)
 
+        val btnAlpha = if (item.adGuardBypassed) 0.48f else 1.0f
+
         b.btnWifi.text = if (item.wifiVpn) "VPN" else "Прямо"
         b.btnWifi.backgroundTintList = ColorStateList.valueOf(
             if (item.wifiVpn) wifiActiveBg else inactiveBg
         )
         b.btnWifi.setTextColor(if (item.wifiVpn) Color.WHITE else inactiveText)
+        b.btnWifi.alpha = btnAlpha
 
         b.btnMobile.text = if (item.mobileVpn) "VPN" else "Прямо"
         b.btnMobile.backgroundTintList = ColorStateList.valueOf(
             if (item.mobileVpn) mobileActiveBg else inactiveBg
         )
         b.btnMobile.setTextColor(if (item.mobileVpn) Color.WHITE else inactiveText)
+        b.btnMobile.alpha = btnAlpha
 
         b.btnWifi.setOnClickListener { onToggleWifi(item) }
         b.btnMobile.setOnClickListener { onToggleMobile(item) }

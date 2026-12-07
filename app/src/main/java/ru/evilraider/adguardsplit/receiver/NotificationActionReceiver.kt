@@ -19,11 +19,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
         val appLabel = NewAppNotifier.resolveAppLabel(context, packageName)
 
+        val isTest = packageName == Constants.TEST_PACKAGE_NAME
+
         when (action) {
             Constants.ACTION_NOTIF_MOBILE_ONLY -> {
-                ConfigStore.update(context, notifyAdGuard = true) { cfg ->
-                    cfg.withWifiProxied(packageName, false)
-                        .withMobileProxied(packageName, true)
+                if (!isTest) {
+                    ConfigStore.update(context, notifyAdGuard = true) { cfg ->
+                        cfg.withWifiProxied(packageName, false)
+                            .withMobileProxied(packageName, true)
+                    }
                 }
                 Toast.makeText(
                     context,
@@ -33,9 +37,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
             }
 
             Constants.ACTION_NOTIF_BOTH -> {
-                ConfigStore.update(context, notifyAdGuard = true) { cfg ->
-                    cfg.withWifiProxied(packageName, true)
-                        .withMobileProxied(packageName, true)
+                if (!isTest) {
+                    ConfigStore.update(context, notifyAdGuard = true) { cfg ->
+                        cfg.withWifiProxied(packageName, true)
+                            .withMobileProxied(packageName, true)
+                    }
                 }
                 Toast.makeText(
                     context,

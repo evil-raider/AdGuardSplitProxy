@@ -30,23 +30,6 @@ enum class ModeOverride(val wireName: String) {
     }
 }
 
-enum class SystemUidPolicy(val wireName: String) {
-    /** Leave uid <= 0 (kernel / unknown sockets) to AdGuard's original decision. */
-    ADGUARD_DEFAULT("default"),
-    /** Bypass proxy on Wi-Fi, follow AdGuard default on Mobile. */
-    BYPASS_ON_WIFI("bypass_wifi"),
-    /** Never proxy uid <= 0. */
-    ALWAYS_BYPASS("always_bypass");
-
-    companion object {
-        fun fromWire(value: String?): SystemUidPolicy = when (value?.trim()?.lowercase()) {
-            "bypass_wifi" -> BYPASS_ON_WIFI
-            "always_bypass" -> ALWAYS_BYPASS
-            else -> ADGUARD_DEFAULT
-        }
-    }
-}
-
 /**
  * Immutable configuration shared between the companion UI and the AdGuard Xposed hook.
  *
@@ -56,6 +39,8 @@ enum class SystemUidPolicy(val wireName: String) {
  * - On Mobile: **Blacklist** — all packages EXCEPT those in [mobileBlacklist] go through the outbound proxy.
  *   When [quarantineNewApps] is true, newly installed apps are automatically added to [mobileBlacklist]
  *   (so they start as "no VPN" on both networks until the user decides via notification or UI).
+ * - Service/root sockets without package (uid <= 0): explicitly controlled by
+ *   [systemUidWifiVpn] and [systemUidMobileVpn].
  */
 data class SplitConfig(
     val enabled: Boolean = true,
@@ -67,7 +52,9 @@ data class SplitConfig(
     val autoSwitchProxy: Boolean = false,
     val wifiProxyName: String = "",
     val mobileProxyName: String = "",
-    val systemUidPolicy: SystemUidPolicy = SystemUidPolicy.BYPASS_ON_WIFI,
+    val systemUidWifiVpn: Boolean = false,
+    val systemUidMobileVpn: Boolean = false,
+    val debugLogging: Boolean = false,
     val redirectAdGuardProxyAppsScreen: Boolean = false,
     val initialized: Boolean = false
 ) {
@@ -94,7 +81,7 @@ data class SplitConfig(
 
     fun toJson(includeKnownPackages: Boolean = true): String {
         val obj = JSONObject()
-        obj.put("version", 1)
+        obj.put("version", 2)
         obj.put("enabled", enabled)
         obj.put("modeOverride", modeOverride.wireName)
         obj.put("wifiWhitelist", JSONArray(wifiWhitelist.sorted()))
@@ -106,7 +93,9 @@ data class SplitConfig(
         obj.put("autoSwitchProxy", autoSwitchProxy)
         obj.put("wifiProxyName", wifiProxyName)
         obj.put("mobileProxyName", mobileProxyName)
-        obj.put("systemUidPolicy", systemUidPolicy.wireName)
+        obj.put("systemUidWifiVpn", systemUidWifiVpn)
+        obj.put("systemUidMobileVpn", systemUidMobileVpn)
+        obj.put("debugLogging", debugLogging)
         obj.put("redirectAdGuardProxyAppsScreen", redirectAdGuardProxyAppsScreen)
         obj.put("initialized", initialized)
         return obj.toString()
@@ -127,9 +116,9 @@ data class SplitConfig(
                     autoSwitchProxy = obj.optBoolean("autoSwitchProxy", false),
                     wifiProxyName = obj.optString("wifiProxyName", ""),
                     mobileProxyName = obj.optString("mobileProxyName", ""),
-                    systemUidPolicy = SystemUidPolicy.fromWire(
-                        obj.optString("systemUidPolicy", "bypass_wifi")
-                    ),
+                    systemUidWifiVpn = obj.optBoolean("systemUidWifiVpn", false),
+                    systemUidMobileVpn = obj.optBoolean("systemUidMobileVpn", false),
+                    debugLogging = obj.optBoolean("debugLogging", false),
                     redirectAdGuardProxyAppsScreen =
                         obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
                     initialized = obj.optBoolean("initialized", false)

@@ -6,7 +6,7 @@
     <string name="tab_apps">Приложения</string>
     <string name="tab_settings">Настройки</string>
 
-    <string name="status_module_active">LSPosed-модуль активен</string>
+    <string name="status_module_active">Модуль активен</string>
     <string name="status_module_inactive">Модуль не активен в LSPosed! Включите его для AdGuard и перезапустите AdGuard.</string>
 
     <string name="search_hint">Поиск по названию или пакету…</string>

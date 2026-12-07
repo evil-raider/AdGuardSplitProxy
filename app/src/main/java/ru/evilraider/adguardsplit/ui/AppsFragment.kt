@@ -1,7 +1,13 @@
 package ru.evilraider.adguardsplit.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -33,6 +39,14 @@ class AppsFragment : Fragment() {
     private var allRawApps: List<RawApp> = emptyList()
     private var searchQuery: String = ""
     private var activeFilter: FilterMode = FilterMode.ALL
+
+    private var pongReceiver: BroadcastReceiver? = null
+    private var liveHookResponded: Boolean = false
+    private var liveNetworkWire: String? = null
+    private var liveHookEnabled: Boolean? = null
+    private var liveHookMode: ModeOverride? = null
+    private var liveAdGuardProxyState: Int = -1
+    private var adGuardBypassedPackages: Set<String> = emptySet()
 
     private data class RawApp(
         val packageName: String,
@@ -77,6 +91,20 @@ class AppsFragment : Fragment() {
         binding.appsRecycler.adapter = adapter
         binding.appsRecycler.itemAnimator = null
 
+        binding.btnSysUidWifi.setOnClickListener {
+            ConfigStore.update(requireContext()) { cfg ->
+                cfg.copy(systemUidWifiVpn = !cfg.systemUidWifiVpn)
+            }
+            updateSystemUidRow(ConfigStore.load(requireContext()))
+        }
+
+        binding.btnSysUidMobile.setOnClickListener {
+            ConfigStore.update(requireContext()) { cfg ->
+                cfg.copy(systemUidMobileVpn = !cfg.systemUidMobileVpn)
+            }
+            updateSystemUidRow(ConfigStore.load(requireContext()))
+        }
+
         binding.searchEdit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -101,15 +129,70 @@ class AppsFragment : Fragment() {
             binding.searchEdit.setText(initialQuery)
         }
 
+        val cfg = ConfigStore.load(requireContext())
+        updateStatusBanner(cfg)
+        updateSystemUidRow(cfg)
         loadInstalledApps()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent?) {
+                if (intent?.action != Constants.ACTION_PONG || _binding == null) return
+                liveHookResponded = true
+                liveNetworkWire = intent.getStringExtra(Constants.EXTRA_CURRENT_NETWORK)
+                if (intent.hasExtra(Constants.EXTRA_HOOK_CONFIG_ENABLED)) {
+                    liveHookEnabled = intent.getBooleanExtra(Constants.EXTRA_HOOK_CONFIG_ENABLED, true)
+                }
+                val modeWire = intent.getStringExtra(Constants.EXTRA_HOOK_MODE_OVERRIDE)
+                if (!modeWire.isNullOrBlank()) {
+                    liveHookMode = ModeOverride.fromWire(modeWire)
+                }
+                liveAdGuardProxyState = intent.getIntExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, -1)
+                val bypassedList = intent.getStringArrayListExtra(Constants.EXTRA_ADGUARD_BYPASSED_PACKAGES)
+                val nextBypassed = bypassedList?.toSet() ?: emptySet()
+                val bypassedChanged = nextBypassed != adGuardBypassedPackages
+                adGuardBypassedPackages = nextBypassed
+
+                val cfg = ConfigStore.load(requireContext())
+                updateStatusBanner(cfg)
+                if (bypassedChanged && allRawApps.isNotEmpty()) {
+                    refreshDisplayedList()
+                }
+            }
+        }
+        pongReceiver = receiver
+        val filter = IntentFilter(Constants.ACTION_PONG)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            requireContext().registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            requireContext().registerReceiver(receiver, filter)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        updateStatusBanner(ConfigStore.load(requireContext()))
+        val cfg = ConfigStore.load(requireContext())
+        updateStatusBanner(cfg)
+        updateSystemUidRow(cfg)
         if (allRawApps.isNotEmpty()) {
             refreshDisplayedList()
         }
+        // Query live status & TUN-bypassed packages directly from AdGuard's process
+        ConfigStore.sendPingToAdGuard(requireContext())
+    }
+
+    override fun onStop() {
+        super.onStop()
+        pongReceiver?.let {
+            try {
+                requireContext().unregisterReceiver(it)
+            } catch (_: Throwable) {
+            }
+        }
+        pongReceiver = null
     }
 
     fun applySearchFilter(packageName: String) {
@@ -157,6 +240,7 @@ class AppsFragment : Fragment() {
         val ctx = context ?: return
         val cfg = ConfigStore.load(ctx)
         updateStatusBanner(cfg)
+        updateSystemUidRow(cfg)
 
         val q = searchQuery.lowercase()
         val entries = allRawApps.asSequence()
@@ -177,7 +261,8 @@ class AppsFragment : Fragment() {
                     label = app.label,
                     isSystem = app.isSystem,
                     wifiVpn = cfg.isProxiedOnWifi(app.packageName),
-                    mobileVpn = cfg.isProxiedOnMobile(app.packageName)
+                    mobileVpn = cfg.isProxiedOnMobile(app.packageName),
+                    adGuardBypassed = app.packageName in adGuardBypassedPackages
                 )
             }
             .toList()
@@ -186,31 +271,64 @@ class AppsFragment : Fragment() {
         binding.appsCountLabel.text = "Показано: ${entries.size} (цвет = через VPN)"
     }
 
+    private fun updateSystemUidRow(cfg: SplitConfig) {
+        val ctx = context ?: return
+        val inactiveBg = ContextCompat.getColor(ctx, R.color.pill_inactive_bg)
+        val inactiveText = ContextCompat.getColor(ctx, R.color.pill_inactive_text)
+        val wifiActiveBg = ContextCompat.getColor(ctx, R.color.wifi_active)
+        val mobileActiveBg = ContextCompat.getColor(ctx, R.color.mobile_active)
+
+        binding.btnSysUidWifi.text = if (cfg.systemUidWifiVpn) "VPN" else "Прямо"
+        binding.btnSysUidWifi.backgroundTintList = ColorStateList.valueOf(
+            if (cfg.systemUidWifiVpn) wifiActiveBg else inactiveBg
+        )
+        binding.btnSysUidWifi.setTextColor(if (cfg.systemUidWifiVpn) Color.WHITE else inactiveText)
+
+        binding.btnSysUidMobile.text = if (cfg.systemUidMobileVpn) "VPN" else "Прямо"
+        binding.btnSysUidMobile.backgroundTintList = ColorStateList.valueOf(
+            if (cfg.systemUidMobileVpn) mobileActiveBg else inactiveBg
+        )
+        binding.btnSysUidMobile.setTextColor(if (cfg.systemUidMobileVpn) Color.WHITE else inactiveText)
+    }
+
     private fun updateStatusBanner(cfg: SplitConfig) {
         val ctx = context ?: return
-        val active = ModuleStatus.isActive()
-        val modeLabel = when {
-            !cfg.enabled -> "Модуль выключен"
-            cfg.modeOverride == ModeOverride.AUTO -> "Режим: Авто (по спискам)"
-            cfg.modeOverride == ModeOverride.WIFI_ALL_VPN -> "Режим: Весь Wi-Fi → VPN"
-            else -> "Режим: Вся моб. → прямо"
+        val active = ModuleStatus.isActive() || liveHookResponded
+
+        val effectiveEnabled = liveHookEnabled ?: cfg.enabled
+        val effectiveMode = liveHookMode ?: cfg.modeOverride
+        val modeName = when {
+            !effectiveEnabled -> "Выключен"
+            effectiveMode == ModeOverride.AUTO -> "Списки"
+            effectiveMode == ModeOverride.WIFI_ALL_VPN -> "Весь Wi-Fi → VPN"
+            else -> "Вся моб. → прямо"
         }
+
+        val netLabel = when (liveNetworkWire) {
+            "wifi" -> "Wi-Fi"
+            "mobile" -> "Моб."
+            else -> null
+        }
+
+        val proxyWarn = if (liveAdGuardProxyState == 0) " • Прокси AdGuard ВЫКЛ" else ""
 
         if (active) {
             binding.statusBanner.setCardBackgroundColor(
-                ContextCompat.getColor(ctx, R.color.status_ok_bg)
+                ContextCompat.getColor(
+                    ctx,
+                    if (liveAdGuardProxyState == 0 || !effectiveEnabled) R.color.status_warn_bg else R.color.status_ok_bg
+                )
             )
-            binding.statusTitle.text = getString(R.string.status_module_active) + " • " + modeLabel
+            binding.statusTitle.text = getString(R.string.status_module_active)
+            val netPart = if (netLabel != null) " • $netLabel" else ""
+            binding.statusSubtitle.text = "Режим: $modeName$netPart$proxyWarn"
         } else {
             binding.statusBanner.setCardBackgroundColor(
                 ContextCompat.getColor(ctx, R.color.status_warn_bg)
             )
             binding.statusTitle.text = getString(R.string.status_module_inactive)
+            binding.statusSubtitle.text = "Режим: $modeName"
         }
-
-        binding.statusSubtitle.text =
-            "Wi-Fi белый список (VPN): ${cfg.wifiWhitelist.size} • " +
-                "Мобильная чёрный список (прямо): ${cfg.mobileBlacklist.size}"
     }
 
     override fun onDestroyView() {

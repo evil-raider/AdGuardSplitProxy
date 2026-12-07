@@ -45,12 +45,23 @@
             </intent-filter>
         </activity>
 
-        <!-- Cross-process config provider for AdGuard hook -->
+        <!-- Cross-process config & log provider for AdGuard hook -->
         <provider
             android:name=".data.ConfigProvider"
             android:authorities="ru.evilraider.adguardsplit.provider"
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
+
+        <!-- FileProvider for sharing debug logs -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="ru.evilraider.adguardsplit.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- Detect newly installed packages -->
         <receiver

@@ -34,11 +34,14 @@ object AdGuardProxySwitcher {
                     lastRequestedProxy = trimmed
                     HookState.lastProxySwitch.set(trimmed)
                     XposedBridge.log("[AdGuardSplitProxy] Switched AdGuard outbound proxy to: $trimmed")
+                    HookLogger.logEvent("PROXY", "Switched AdGuard proxy_default -> $trimmed")
                 } else {
                     XposedBridge.log("[AdGuardSplitProxy] Could not locate proxy_default handler for: $trimmed")
+                    HookLogger.logEvent("PROXY", "Failed to locate proxy_default handler for: $trimmed")
                 }
             } catch (t: Throwable) {
                 XposedBridge.log("[AdGuardSplitProxy] Error switching proxy to $trimmed: $t")
+                HookLogger.logEvent("PROXY", "Error switching proxy to $trimmed: $t")
             }
         }
     }
@@ -58,9 +61,11 @@ object AdGuardProxySwitcher {
                 XposedBridge.log(
                     "[AdGuardSplitProxy] Set AdGuard proxy_state=$enabled (ok=$ok, actual=$actual)"
                 )
+                HookLogger.logEvent("PROXY", "Set AdGuard proxy_state=$enabled (ok=$ok, actual=$actual)")
                 onComplete?.invoke(actual)
             } catch (t: Throwable) {
                 XposedBridge.log("[AdGuardSplitProxy] Error toggling AdGuard proxy_state=$enabled: $t")
+                HookLogger.logEvent("PROXY", "Error toggling proxy_state=$enabled: $t")
                 onComplete?.invoke(null)
             }
         }

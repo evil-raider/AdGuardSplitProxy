@@ -9,7 +9,10 @@ object Constants {
     const val KEY_CONFIG_JSON = "config_json"
 
     const val PROVIDER_AUTHORITY = "ru.evilraider.adguardsplit.provider"
+    const val FILE_PROVIDER_AUTHORITY = "ru.evilraider.adguardsplit.fileprovider"
     const val PROVIDER_METHOD_GET_CONFIG = "get_config"
+    const val PROVIDER_METHOD_APPEND_LOGS = "append_logs"
+    const val TEST_PACKAGE_NAME = "com.example.testapp"
 
     // Module -> AdGuard hook
     const val ACTION_CONFIG_UPDATED = "ru.evilraider.adguardsplit.ACTION_CONFIG_UPDATED"
@@ -43,6 +46,10 @@ object Constants {
     const val EXTRA_LAST_PROXY_SWITCH = "last_proxy_switch"
     const val EXTRA_EFFECTIVE_MODE = "effective_mode"
     const val EXTRA_ADGUARD_PROXY_ENABLED = "adguard_proxy_enabled"
+    const val EXTRA_ADGUARD_BYPASSED_PACKAGES = "adguard_bypassed_packages"
+    const val EXTRA_HOOK_CONFIG_ENABLED = "hook_config_enabled"
+    const val EXTRA_HOOK_MODE_OVERRIDE = "hook_mode_override"
+    const val EXTRA_LOG_LINES = "log_lines"
 
     const val NOTIF_CHANNEL_NEW_APPS = "new_apps_quarantine"
 

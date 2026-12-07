@@ -6,11 +6,12 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import ru.evilraider.adguardsplit.Constants
+import ru.evilraider.adguardsplit.util.DebugLogWriter
 
 /**
- * Lightweight read-only ContentProvider that lets the Xposed hook inside AdGuard
- * reliably pull the current configuration on cold start even if XSharedPreferences
- * is unavailable on a given ROM / LSPosed variant.
+ * Lightweight ContentProvider that lets the Xposed hook inside AdGuard:
+ * 1) Pull current config on cold start even if XSharedPreferences is unavailable.
+ * 2) Flush rolling debug log batches onto disk in our app's external files directory.
  */
 class ConfigProvider : ContentProvider() {
 
@@ -18,16 +19,27 @@ class ConfigProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
-        if (method == Constants.PROVIDER_METHOD_GET_CONFIG) {
-            val config = ConfigStore.load(ctx)
-            return Bundle().apply {
-                putString(
-                    Constants.EXTRA_CONFIG_JSON,
-                    config.toJson(includeKnownPackages = false)
-                )
+        return when (method) {
+            Constants.PROVIDER_METHOD_GET_CONFIG -> {
+                val config = ConfigStore.load(ctx)
+                Bundle().apply {
+                    putString(
+                        Constants.EXTRA_CONFIG_JSON,
+                        config.toJson(includeKnownPackages = false)
+                    )
+                }
             }
+
+            Constants.PROVIDER_METHOD_APPEND_LOGS -> {
+                val lines = extras?.getStringArrayList(Constants.EXTRA_LOG_LINES)
+                if (!lines.isNullOrEmpty()) {
+                    DebugLogWriter.appendLines(ctx, lines)
+                }
+                Bundle.EMPTY
+            }
+
+            else -> null
         }
-        return null
     }
 
     override fun query(

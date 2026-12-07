@@ -8,12 +8,15 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:paddingHorizontal="12dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="14dp">
 
-        <!-- Card 1: Main switch & mode -->
+        <!-- Card 1: AdGuard Control & Live Status -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/status_ok_bg"
             app:cardCornerRadius="14dp"
             app:cardElevation="0dp"
             app:strokeWidth="1dp">
@@ -24,26 +27,19 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchEnabled"
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Включить модуль: подмену списков AdGuard"
-                    android:textSize="15sp"
+                    android:alpha="0.72"
+                    android:text="УПРАВЛЕНИЕ ADGUARD"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="8dp"
-                    android:alpha="0.15"
-                    android:background="?android:attr/textColorPrimary" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchAdGuardProxy"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:text="Прокси в AdGuard (главный рубильник)"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -53,14 +49,75 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:alpha="0.78"
+                    android:alpha="0.82"
                     android:text="Дублирует тумблер «Прокси» внутри AdGuard. Если выключить — весь трафик пойдёт напрямую, мимо VPN."
                     android:textSize="12sp" />
 
                 <TextView
+                    android:id="@+id/hookDiagText"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
+                    android:alpha="0.85"
+                    android:text="Опрос хука внутри AdGuard…"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPingHook"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Проверить связь с AdGuard" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 2: Module Master Switch & Routing Mode -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:alpha="0.72"
+                    android:text="МОДУЛЬ ПОДМЕНЫ СПИСКОВ"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchEnabled"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Включить модуль: подмену списков AdGuard"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/adGuardProxyOffHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Прокси в AdGuard сейчас выключен — весь трафик идёт напрямую, правила модуля ждут включения."
+                    android:textColor="#D97706"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
                     android:text="Режим маршрутизации"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -112,27 +169,10 @@
                     android:alpha="0.78"
                     android:text="По спискам: на Wi-Fi — белый список, на мобильной — чёрный."
                     android:textSize="12sp" />
-
-                <TextView
-                    android:id="@+id/hookDiagText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:alpha="0.8"
-                    android:text="Нажмите «Проверить связь», чтобы опросить хук внутри AdGuard"
-                    android:textSize="12sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPingHook"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Проверить связь с AdGuard" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Card 2: New apps quarantine -->
+        <!-- Card 3: New apps quarantine -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -173,7 +213,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Card 3: Auto switch AdGuard outbound proxy server -->
+        <!-- Card 4: Auto switch AdGuard outbound proxy server -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -244,7 +284,64 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Card 4: Extra options -->
+        <!-- Card 5: Debug File Logging -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchDebugLogging"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Подробное логирование на диск"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/debugLogInfoText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:alpha="0.78"
+                    android:text="Пишет решения по каждому приложению, смену сети и прокси. Новый файл каждые 12 ч, старые удаляются через 7 дней."
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnShareLog"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Поделиться логом" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnClearLogs"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="Очистить" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Card 6: Extra options -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -265,51 +362,10 @@
                     android:layout_height="wrap_content"
                     android:text="Перенаправлять меню AdGuard «Приложения через прокси» сюда"
                     android:textSize="14sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Служебные сокеты без приложения (root / uid ≤ 0)"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:alpha="0.78"
-                    android:text="Это не системные приложения (они настраиваются во вкладке «Приложения»), а низкоуровневые соединения ядра и root, у которых Android не отдаёт имя пакета."
-                    android:textSize="12sp" />
-
-                <RadioGroup
-                    android:id="@+id/radioSystemUid"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp">
-
-                    <RadioButton
-                        android:id="@+id/rbSysBypassWifi"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="На Wi-Fi напрямую, на мобильной — как в AdGuard без вмешательства модуля" />
-
-                    <RadioButton
-                        android:id="@+id/rbSysAlwaysBypass"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Всегда напрямую (мимо прокси)" />
-
-                    <RadioButton
-                        android:id="@+id/rbSysAdGuardDefault"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="Как в AdGuard без вмешательства модуля" />
-                </RadioGroup>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Card 5: Tasker guide -->
+        <!-- Card 7: Tasker guide -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -349,12 +405,11 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Card 6: Backup / Restore -->
+        <!-- Card 8: Backup / Restore -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:layout_marginBottom="16dp"
             app:cardCornerRadius="14dp"
             app:cardElevation="0dp"
             app:strokeWidth="1dp">
@@ -405,6 +460,15 @@
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:id="@+id/versionFooterText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:alpha="0.55"
+            android:gravity="center"
+            android:textSize="11.5sp" />
 
     </LinearLayout>
 </ScrollView>

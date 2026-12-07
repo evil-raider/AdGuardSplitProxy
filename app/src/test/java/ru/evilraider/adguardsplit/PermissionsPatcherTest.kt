@@ -75,12 +75,12 @@ class PermissionsPatcherTest {
         fieldE.isAccessible = true
         assertFalse(fieldE.get(checker) is DynamicProxyPermissionMap)
 
-        // With systemUidPolicy = ALWAYS_BYPASS, uid=0 returns false on both networks dynamically
-        HookState.config.set(SplitConfig(enabled = true))
+        // Verify dynamic uid=0 routing via systemUidWifiVpn / systemUidMobileVpn
+        HookState.config.set(SplitConfig(enabled = true, systemUidWifiVpn = false, systemUidMobileVpn = true))
         HookState.detectedNetwork.set(NetworkKind.WIFI)
         assertFalse("On Wi-Fi, uid=0 should bypass proxy", checker.d(0))
 
         HookState.detectedNetwork.set(NetworkKind.MOBILE)
-        assertTrue("On Mobile with BYPASS_ON_WIFI, uid=0 falls back to AdGuard default (true)", checker.d(0))
+        assertTrue("On Mobile with systemUidMobileVpn=true, uid=0 should use proxy", checker.d(0))
     }
 }

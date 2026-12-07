@@ -22,7 +22,19 @@ class DynamicProxyPermissionMap(
         val net = HookState.detectedNetwork.get()
         val pkgs = HookState.getPackagesForUid(context, uid)
 
-        return when (RoutingEngine.shouldProxy(cfg, net, uid, pkgs)) {
+        val decision = RoutingEngine.shouldProxy(cfg, net, uid, pkgs)
+        if (cfg.debugLogging) {
+            HookLogger.logDecision(
+                uid = uid,
+                packages = pkgs,
+                network = net,
+                mode = cfg.modeOverride,
+                decision = decision,
+                delegateRaw = delegate[key]
+            )
+        }
+
+        return when (decision) {
             true -> allowBundle
             false -> denyBundle
             null -> delegate[key]

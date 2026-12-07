@@ -5,5 +5,6 @@ data class AppEntry(
     val label: String,
     val isSystem: Boolean,
     val wifiVpn: Boolean,
-    val mobileVpn: Boolean
+    val mobileVpn: Boolean,
+    val adGuardBypassed: Boolean = false
 )

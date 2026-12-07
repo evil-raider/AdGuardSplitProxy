@@ -42,12 +42,18 @@ object RoutingEngine {
     ): Boolean? {
         if (!config.enabled) return null
 
-        // Kernel / root / unresolved sockets (uid <= 0)
+        // Kernel / root / unresolved sockets (uid <= 0 or no package name)
         if (uid <= 0 || packages.isNullOrEmpty()) {
-            return when (config.systemUidPolicy) {
-                SystemUidPolicy.ADGUARD_DEFAULT -> null
-                SystemUidPolicy.BYPASS_ON_WIFI -> if (detectedNetwork == NetworkKind.WIFI) false else null
-                SystemUidPolicy.ALWAYS_BYPASS -> false
+            return when (detectedNetwork) {
+                NetworkKind.WIFI -> when (config.modeOverride) {
+                    ModeOverride.WIFI_ALL_VPN -> true
+                    else -> config.systemUidWifiVpn
+                }
+
+                NetworkKind.MOBILE -> when (config.modeOverride) {
+                    ModeOverride.MOBILE_ALL_DIRECT -> false
+                    else -> config.systemUidMobileVpn
+                }
             }
         }
 

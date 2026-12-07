@@ -9,7 +9,6 @@ import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.NetworkKind
 import ru.evilraider.adguardsplit.data.RoutingEngine
 import ru.evilraider.adguardsplit.data.SplitConfig
-import ru.evilraider.adguardsplit.data.SystemUidPolicy
 
 class RoutingEngineTest {
 
@@ -92,16 +91,24 @@ class RoutingEngineTest {
     }
 
     @Test
-    fun systemUidPolicyBehavesAsConfigured() {
-        val bypassWifi = SplitConfig(systemUidPolicy = SystemUidPolicy.BYPASS_ON_WIFI)
-        assertEquals(false, RoutingEngine.shouldProxy(bypassWifi, NetworkKind.WIFI, 0, emptyArray()))
-        assertNull(RoutingEngine.shouldProxy(bypassWifi, NetworkKind.MOBILE, 0, emptyArray()))
+    fun systemUidRoutingBehavesAsConfigured() {
+        val defaultDirect = SplitConfig(systemUidWifiVpn = false, systemUidMobileVpn = false)
+        assertEquals(false, RoutingEngine.shouldProxy(defaultDirect, NetworkKind.WIFI, 0, emptyArray()))
+        assertEquals(false, RoutingEngine.shouldProxy(defaultDirect, NetworkKind.MOBILE, -1, null))
 
-        val alwaysBypass = SplitConfig(systemUidPolicy = SystemUidPolicy.ALWAYS_BYPASS)
-        assertEquals(false, RoutingEngine.shouldProxy(alwaysBypass, NetworkKind.MOBILE, -1, null))
+        val mobileVpn = SplitConfig(systemUidWifiVpn = false, systemUidMobileVpn = true)
+        assertEquals(false, RoutingEngine.shouldProxy(mobileVpn, NetworkKind.WIFI, 0, emptyArray()))
+        assertEquals(true, RoutingEngine.shouldProxy(mobileVpn, NetworkKind.MOBILE, 0, emptyArray()))
 
-        val adGuardDefault = SplitConfig(systemUidPolicy = SystemUidPolicy.ADGUARD_DEFAULT)
-        assertNull(RoutingEngine.shouldProxy(adGuardDefault, NetworkKind.WIFI, 0, emptyArray()))
+        val wifiVpn = SplitConfig(systemUidWifiVpn = true, systemUidMobileVpn = false)
+        assertEquals(true, RoutingEngine.shouldProxy(wifiVpn, NetworkKind.WIFI, 0, emptyArray()))
+        assertEquals(false, RoutingEngine.shouldProxy(wifiVpn, NetworkKind.MOBILE, 0, emptyArray()))
+
+        // Mode overrides apply to uid <= 0 consistently
+        val forceWifiVpn = defaultDirect.copy(modeOverride = ModeOverride.WIFI_ALL_VPN)
+        assertEquals(true, RoutingEngine.shouldProxy(forceWifiVpn, NetworkKind.WIFI, 0, emptyArray()))
+        val forceMobileDirect = mobileVpn.copy(modeOverride = ModeOverride.MOBILE_ALL_DIRECT)
+        assertEquals(false, RoutingEngine.shouldProxy(forceMobileDirect, NetworkKind.MOBILE, 0, emptyArray()))
     }
 
     @Test
@@ -116,7 +123,9 @@ class RoutingEngineTest {
             autoSwitchProxy = true,
             wifiProxyName = "FlClash-WiFi",
             mobileProxyName = "FlClash-Mobile",
-            systemUidPolicy = SystemUidPolicy.ALWAYS_BYPASS,
+            systemUidWifiVpn = true,
+            systemUidMobileVpn = false,
+            debugLogging = true,
             redirectAdGuardProxyAppsScreen = true,
             initialized = true
         )

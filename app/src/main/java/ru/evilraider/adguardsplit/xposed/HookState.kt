@@ -21,6 +21,7 @@ object HookState {
     val patchedCheckerCount = AtomicInteger(0)
     val lastProxySwitch = AtomicReference("")
     val appContextRef = AtomicReference<Context?>(null)
+    val adGuardBypassedPackages = AtomicReference<Set<String>>(emptySet())
 
     private val uidPackagesCache = ConcurrentHashMap<Int, Array<String>>()
     private val emptyStrings = emptyArray<String>()

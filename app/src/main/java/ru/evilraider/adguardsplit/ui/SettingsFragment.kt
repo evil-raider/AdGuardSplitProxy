@@ -13,14 +13,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
+import ru.evilraider.adguardsplit.BuildConfig
 import ru.evilraider.adguardsplit.Constants
 import ru.evilraider.adguardsplit.R
 import ru.evilraider.adguardsplit.data.ConfigStore
 import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.SplitConfig
-import ru.evilraider.adguardsplit.data.SystemUidPolicy
 import ru.evilraider.adguardsplit.databinding.FragmentSettingsBinding
+import ru.evilraider.adguardsplit.util.DebugLogWriter
 import ru.evilraider.adguardsplit.util.NewAppNotifier
 
 class SettingsFragment : Fragment() {
@@ -83,6 +85,8 @@ class SettingsFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        binding.versionFooterText.text = "AdGuard Split Proxy v${BuildConfig.VERSION_NAME}"
+
         val taskerCheatSheet = """
             Action:  ${Constants.ACTION_SET_MODE}
             Package: ${Constants.MODULE_PACKAGE}
@@ -93,6 +97,7 @@ class SettingsFragment : Fragment() {
         binding.taskerInfoText.text = taskerCheatSheet
 
         bindConfig(ConfigStore.load(requireContext()))
+        updateDebugLogInfo()
 
         binding.switchEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (suppressListeners) return@setOnCheckedChangeListener
@@ -125,7 +130,7 @@ class SettingsFragment : Fragment() {
         binding.btnTestNotification.setOnClickListener {
             NewAppNotifier.showNewAppNotification(
                 requireContext(),
-                packageName = "com.example.testapp",
+                packageName = Constants.TEST_PACKAGE_NAME,
                 customLabel = "Тестовое приложение"
             )
         }
@@ -144,19 +149,25 @@ class SettingsFragment : Fragment() {
             Toast.makeText(requireContext(), "Имена прокси сохранены и отправлены в AdGuard", Toast.LENGTH_SHORT).show()
         }
 
+        binding.switchDebugLogging.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressListeners) return@setOnCheckedChangeListener
+            ConfigStore.update(requireContext()) { it.copy(debugLogging = isChecked) }
+            updateDebugLogInfo()
+        }
+
+        binding.btnShareLog.setOnClickListener {
+            shareLatestLog()
+        }
+
+        binding.btnClearLogs.setOnClickListener {
+            DebugLogWriter.clearAll(requireContext())
+            updateDebugLogInfo()
+            Toast.makeText(requireContext(), "Логи очищены", Toast.LENGTH_SHORT).show()
+        }
+
         binding.switchRedirectAdGuardUi.setOnCheckedChangeListener { _, isChecked ->
             if (suppressListeners) return@setOnCheckedChangeListener
             ConfigStore.update(requireContext()) { it.copy(redirectAdGuardProxyAppsScreen = isChecked) }
-        }
-
-        binding.radioSystemUid.setOnCheckedChangeListener { _, checkedId ->
-            if (suppressListeners) return@setOnCheckedChangeListener
-            val policy = when (checkedId) {
-                R.id.rbSysAlwaysBypass -> SystemUidPolicy.ALWAYS_BYPASS
-                R.id.rbSysAdGuardDefault -> SystemUidPolicy.ADGUARD_DEFAULT
-                else -> SystemUidPolicy.BYPASS_ON_WIFI
-            }
-            ConfigStore.update(requireContext()) { it.copy(systemUidPolicy = policy) }
         }
 
         binding.btnPingHook.setOnClickListener {
@@ -190,6 +201,8 @@ class SettingsFragment : Fragment() {
                 val patched = intent.getIntExtra(Constants.EXTRA_PATCHED_COUNT, 0)
                 val lastProxy = intent.getStringExtra(Constants.EXTRA_LAST_PROXY_SWITCH).orEmpty()
                 val proxyState = intent.getIntExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, -1)
+                val bypassedCount =
+                    intent.getStringArrayListExtra(Constants.EXTRA_ADGUARD_BYPASSED_PACKAGES)?.size ?: 0
 
                 val proxyStateLabel = when (proxyState) {
                     1 -> "ВКЛ"
@@ -205,13 +218,15 @@ class SettingsFragment : Fragment() {
                     }
                     binding.adGuardProxyStateText.text =
                         "Сейчас в AdGuard: $proxyStateLabel. Дублирует тумблер «Прокси» внутри AdGuard (если выключить — всё идёт напрямую)."
+                    binding.adGuardProxyOffHint.visibility =
+                        if (proxyState == 0) View.VISIBLE else View.GONE
                 }
 
                 val proxyInfo = if (lastProxy.isNotBlank()) "\nПоследний прокси: $lastProxy" else ""
                 binding.hookDiagText.text =
                     "Связь с AdGuard установлена!\n" +
                         "Сеть: $net • Правило: $eff\n" +
-                        "Прокси в AdGuard: $proxyStateLabel • Пропатчено: $patched$proxyInfo"
+                        "Прокси в AdGuard: $proxyStateLabel • Пропатчено: $patched • Исключено в TUN: $bypassedCount$proxyInfo"
             }
         }
         pongReceiver = receiver
@@ -226,7 +241,7 @@ class SettingsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
-        // Auto-sync AdGuard's live proxy toggle state whenever Settings becomes visible
+        updateDebugLogInfo()
         ConfigStore.sendPingToAdGuard(requireContext())
     }
 
@@ -239,6 +254,37 @@ class SettingsFragment : Fragment() {
             }
         }
         pongReceiver = null
+    }
+
+    private fun shareLatestLog() {
+        val ctx = requireContext()
+        val file = DebugLogWriter.getLatestLogFile(ctx)
+        if (file == null || !file.exists() || file.length() == 0L) {
+            Toast.makeText(ctx, "Файлы логов пока пустые", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(ctx, Constants.FILE_PROVIDER_AUTHORITY, file)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Поделиться логом ${file.name}"))
+        } catch (t: Throwable) {
+            Toast.makeText(ctx, "Ошибка отправки лога: ${t.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateDebugLogInfo() {
+        val ctx = context ?: return
+        val path = DebugLogWriter.getDisplayPath(ctx)
+        val (count, bytes) = DebugLogWriter.getStats(ctx)
+        val kb = (bytes + 1023L) / 1024L
+        binding.debugLogInfoText.text =
+            "Папка: $path\n" +
+                "Файлов: $count (${kb} КБ). Новый файл каждые 12 ч, старше 7 дней удаляются автоматически."
     }
 
     private fun updateModeDescription(mode: ModeOverride) {
@@ -267,14 +313,8 @@ class SettingsFragment : Fragment() {
             binding.switchAutoProxy.isChecked = cfg.autoSwitchProxy
             binding.editWifiProxy.setText(cfg.wifiProxyName)
             binding.editMobileProxy.setText(cfg.mobileProxyName)
+            binding.switchDebugLogging.isChecked = cfg.debugLogging
             binding.switchRedirectAdGuardUi.isChecked = cfg.redirectAdGuardProxyAppsScreen
-
-            val sysRadio = when (cfg.systemUidPolicy) {
-                SystemUidPolicy.ALWAYS_BYPASS -> R.id.rbSysAlwaysBypass
-                SystemUidPolicy.ADGUARD_DEFAULT -> R.id.rbSysAdGuardDefault
-                SystemUidPolicy.BYPASS_ON_WIFI -> R.id.rbSysBypassWifi
-            }
-            binding.radioSystemUid.check(sysRadio)
         } finally {
             suppressListeners = false
         }

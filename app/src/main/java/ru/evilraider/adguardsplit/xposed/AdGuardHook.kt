@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.VpnService
 import android.os.Build
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -19,17 +20,23 @@ import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.NetworkKind
 import ru.evilraider.adguardsplit.data.RoutingEngine
 import ru.evilraider.adguardsplit.data.SplitConfig
+import java.util.ArrayList
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 object AdGuardHook {
 
     private val initialized = AtomicBoolean(false)
+    private val builderDisallowedMap =
+        Collections.synchronizedMap(WeakHashMap<Any, MutableSet<String>>())
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
         XposedBridge.log("[AdGuardSplitProxy] Initializing hooks in ${lpparam.packageName} (process=${lpparam.processName})")
 
         runSafe("hookApplication") { hookApplication(cl) }
+        runSafe("hookVpnServiceBuilder") { hookVpnServiceBuilder() }
         runSafe("hookProxyServer") { hookProxyServer(cl) }
         runSafe("hookNativeTcpIpStack") { hookNativeTcpIpStack(cl) }
         runSafe("hookAutomationReceiver") { hookAutomationReceiver(cl) }
@@ -58,7 +65,56 @@ object AdGuardHook {
                     HookState.loadInitialConfig(appCtx)
                     registerNetworkMonitor(appCtx, cl)
                     registerControlReceivers(appCtx, cl)
-                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready in ${app.javaClass.name} (network=${HookState.detectedNetwork.get()})")
+                    val net = HookState.detectedNetwork.get()
+                    val cfg = HookState.config.get()
+                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready in ${app.javaClass.name} (network=$net)")
+                    HookLogger.logEvent(
+                        "INIT",
+                        "Hooks ready in ${app.javaClass.name} | net=$net enabled=${cfg.enabled} mode=${cfg.modeOverride} " +
+                            "wifiWhitelist=${cfg.wifiWhitelist.size} mobileBlacklist=${cfg.mobileBlacklist.size} " +
+                            "sysUid(wifi=${cfg.systemUidWifiVpn},mob=${cfg.systemUidMobileVpn})"
+                    )
+                }
+            }
+        )
+    }
+
+    /**
+     * Captures exact packages excluded from AdGuard's TUN ("Направлять трафик через AdGuard" = OFF)
+     * via public Android SDK `VpnService.Builder.addDisallowedApplication` + `establish`.
+     */
+    private fun hookVpnServiceBuilder() {
+        val builderClass = VpnService.Builder::class.java
+        XposedHelpers.findAndHookMethod(
+            builderClass,
+            "addDisallowedApplication",
+            String::class.java,
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val builder = param.thisObject ?: return
+                    val pkg = param.args[0] as? String ?: return
+                    if (pkg.isBlank()) return
+                    synchronized(builderDisallowedMap) {
+                        val set = builderDisallowedMap.getOrPut(builder) { HashSet() }
+                        set.add(pkg)
+                    }
+                }
+            }
+        )
+        XposedHelpers.findAndHookMethod(
+            builderClass,
+            "establish",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val builder = param.thisObject ?: return
+                    val captured = synchronized(builderDisallowedMap) {
+                        builderDisallowedMap[builder]?.toSet() ?: emptySet()
+                    }
+                    HookState.adGuardBypassedPackages.set(captured)
+                    HookLogger.logEvent(
+                        "TUN",
+                        "VpnService.Builder.establish -> bypassedApps=${captured.size}"
+                    )
                 }
             }
         )
@@ -84,7 +140,10 @@ object AdGuardHook {
                             it.name == "com.adguard.corelibs.proxy.ProxyServerListener"
                         }
                     ) {
-                        PermissionsPatcher.patchFromListener(arg, ctx ?: HookState.appContextRef.get())
+                        val patched = PermissionsPatcher.patchFromListener(arg, ctx ?: HookState.appContextRef.get())
+                        if (patched) {
+                            HookLogger.logEvent("PATCH", "ProxyServerListener patched (total=${HookState.patchedCheckerCount.get()})")
+                        }
                     }
                 }
             }
@@ -109,7 +168,10 @@ object AdGuardHook {
                             it.name == "com.adguard.corelibs.tcpip.NativeTcpIpStackListener"
                         }
                     ) {
-                        PermissionsPatcher.patchFromListener(arg, ctx)
+                        val patched = PermissionsPatcher.patchFromListener(arg, ctx)
+                        if (patched) {
+                            HookLogger.logEvent("PATCH", "NativeTcpIpStackListener patched (total=${HookState.patchedCheckerCount.get()})")
+                        }
                     }
                 }
             }
@@ -189,6 +251,7 @@ object AdGuardHook {
                         val json = intent.getStringExtra(Constants.EXTRA_CONFIG_JSON)
                         if (!json.isNullOrBlank()) {
                             val parsed = SplitConfig.fromJson(json)
+                            val wasLogging = HookState.config.get().debugLogging
                             HookState.config.set(parsed)
                             AdGuardProxySwitcher.resetLastSwitched()
                             val explicitProxy = intent.getStringExtra(Constants.EXTRA_PROXY)
@@ -200,8 +263,21 @@ object AdGuardHook {
                             XposedBridge.log(
                                 "[AdGuardSplitProxy] Config updated: enabled=${parsed.enabled}, " +
                                     "mode=${parsed.modeOverride}, wifiWhitelist=${parsed.wifiWhitelist.size}, " +
-                                    "mobileBlacklist=${parsed.mobileBlacklist.size}"
+                                    "mobileBlacklist=${parsed.mobileBlacklist.size}, debugLog=${parsed.debugLogging}"
                             )
+                            if (parsed.debugLogging) {
+                                HookLogger.logEvent(
+                                    "CONFIG",
+                                    "Updated: enabled=${parsed.enabled} mode=${parsed.modeOverride} " +
+                                        "net=${HookState.detectedNetwork.get()} wifiWhitelist=${parsed.wifiWhitelist.size} " +
+                                        "mobileBlacklist=${parsed.mobileBlacklist.size} " +
+                                        "sysUid(wifi=${parsed.systemUidWifiVpn},mob=${parsed.systemUidMobileVpn}) " +
+                                        "autoProxy=${parsed.autoSwitchProxy}"
+                                )
+                                HookLogger.flushNow()
+                            } else if (wasLogging) {
+                                HookLogger.flushNow()
+                            }
                         }
                     }
 
@@ -253,6 +329,7 @@ object AdGuardHook {
                 if (cfg.quarantineNewApps && pkg !in cfg.mobileBlacklist) {
                     HookState.config.set(cfg.quarantinePackage(pkg))
                     XposedBridge.log("[AdGuardSplitProxy] Quarantined newly installed package: $pkg")
+                    HookLogger.logEvent("PKG", "Quarantined new package: $pkg")
                 }
 
                 // Wake companion app explicitly to persist & show shade notification
@@ -278,14 +355,18 @@ object AdGuardHook {
             false -> 0
             null -> -1
         }
+        val bypassed = ArrayList(HookState.adGuardBypassedPackages.get())
         val pong = Intent(Constants.ACTION_PONG).apply {
             setPackage(Constants.MODULE_PACKAGE)
             putExtra(Constants.EXTRA_HOOK_ACTIVE, true)
             putExtra(Constants.EXTRA_CURRENT_NETWORK, net.wireName)
             putExtra(Constants.EXTRA_EFFECTIVE_MODE, effectiveDesc)
+            putExtra(Constants.EXTRA_HOOK_CONFIG_ENABLED, cfg.enabled)
+            putExtra(Constants.EXTRA_HOOK_MODE_OVERRIDE, cfg.modeOverride.wireName)
             putExtra(Constants.EXTRA_PATCHED_COUNT, HookState.patchedCheckerCount.get())
             putExtra(Constants.EXTRA_LAST_PROXY_SWITCH, HookState.lastProxySwitch.get())
             putExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, proxyStateInt)
+            putStringArrayListExtra(Constants.EXTRA_ADGUARD_BYPASSED_PACKAGES, bypassed)
         }
         try {
             ctx.sendBroadcast(pong)
@@ -312,6 +393,7 @@ object AdGuardHook {
             maybeAutoSwitchProxy(cl, updated, HookState.detectedNetwork.get())
         }
         XposedBridge.log("[AdGuardSplitProxy] Tasker override applied: mode=$rawMode, proxy=$proxyOverride")
+        HookLogger.logEvent("TASKER", "Applied mode=$rawMode proxy=$proxyOverride")
     }
 
     private fun registerNetworkMonitor(context: Context, cl: ClassLoader) {
@@ -323,6 +405,7 @@ object AdGuardHook {
             val prev = HookState.detectedNetwork.getAndSet(detected)
             if (prev != detected) {
                 XposedBridge.log("[AdGuardSplitProxy] Network changed: $prev -> $detected")
+                HookLogger.logEvent("NET", "Physical network changed: $prev -> $detected")
                 maybeAutoSwitchProxy(cl, HookState.config.get(), detected)
             }
         }

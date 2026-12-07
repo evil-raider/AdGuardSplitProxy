@@ -29,7 +29,18 @@ object ConfigStore {
     fun load(context: Context): SplitConfig = synchronized(lock) {
         cached?.let { return it }
         val json = getPrefs(context).getString(Constants.KEY_CONFIG_JSON, null)
-        val parsed = SplitConfig.fromJson(json)
+        var parsed = SplitConfig.fromJson(json)
+        if (Constants.TEST_PACKAGE_NAME in parsed.wifiWhitelist ||
+            Constants.TEST_PACKAGE_NAME in parsed.mobileBlacklist
+        ) {
+            parsed = parsed.copy(
+                wifiWhitelist = parsed.wifiWhitelist - Constants.TEST_PACKAGE_NAME,
+                mobileBlacklist = parsed.mobileBlacklist - Constants.TEST_PACKAGE_NAME
+            )
+            getPrefs(context).edit()
+                .putString(Constants.KEY_CONFIG_JSON, parsed.toJson(includeKnownPackages = true))
+                .apply()
+        }
         cached = parsed
         parsed
     }
