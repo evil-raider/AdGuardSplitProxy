@@ -10,7 +10,7 @@
     <string name="status_module_inactive">Модуль не активен в LSPosed! Включите его для AdGuard и перезапустите AdGuard.</string>
 
     <string name="search_hint">Поиск по названию или пакету…</string>
-    <string name="filter_all">Пользовательские</string>
+    <string name="filter_all">Установленные</string>
     <string name="filter_wifi_vpn">Wi-Fi VPN</string>
     <string name="filter_mobile_bypass">Моб. без VPN</string>
     <string name="filter_adguard_bypassed">Исключ. в AdGuard</string>

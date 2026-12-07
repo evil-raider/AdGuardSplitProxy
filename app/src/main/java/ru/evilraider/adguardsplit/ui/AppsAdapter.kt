@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.evilraider.adguardsplit.R
@@ -38,6 +39,7 @@ class AppsAdapter(
 
     inner class ViewHolder(val binding: ItemAppRowBinding) : RecyclerView.ViewHolder(binding.root) {
         var boundPackage: String? = null
+        var iconJob: Job? = null
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -45,11 +47,20 @@ class AppsAdapter(
         return ViewHolder(binding)
     }
 
+    override fun onViewRecycled(holder: ViewHolder) {
+        super.onViewRecycled(holder)
+        holder.iconJob?.cancel()
+        holder.iconJob = null
+        holder.boundPackage = null
+    }
+
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = getItem(position)
         val b = holder.binding
         val ctx = b.root.context
 
+        holder.iconJob?.cancel()
+        holder.iconJob = null
         holder.boundPackage = item.packageName
         b.appName.text = item.label
         b.appPackage.text = item.packageName
@@ -60,7 +71,7 @@ class AppsAdapter(
             b.appIcon.setImageDrawable(cached)
         } else {
             b.appIcon.setImageDrawable(null)
-            scope.launch(Dispatchers.IO) {
+            holder.iconJob = scope.launch(Dispatchers.IO) {
                 val drawable = try {
                     pm.getApplicationIcon(item.packageName)
                 } catch (_: Throwable) {

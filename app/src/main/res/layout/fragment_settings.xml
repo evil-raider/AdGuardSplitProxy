@@ -245,13 +245,13 @@
                     android:textSize="12sp" />
 
                 <com.google.android.material.textfield.TextInputLayout
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense.ExposedDropdownMenu"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:hint="Имя прокси для Wi-Fi (напр. FlClash-WiFi)">
+                    android:hint="Прокси для Wi-Fi (выберите или введите)">
 
-                    <com.google.android.material.textfield.TextInputEditText
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
                         android:id="@+id/editWifiProxy"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -260,13 +260,13 @@
                 </com.google.android.material.textfield.TextInputLayout>
 
                 <com.google.android.material.textfield.TextInputLayout
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense.ExposedDropdownMenu"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:hint="Имя прокси для Мобильной (напр. FlClash-Mobile)">
+                    android:hint="Прокси для Мобильной (выберите или введите)">
 
-                    <com.google.android.material.textfield.TextInputEditText
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView
                         android:id="@+id/editMobileProxy"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

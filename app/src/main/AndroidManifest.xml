@@ -63,12 +63,13 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Detect newly installed packages -->
+        <!-- Detect newly installed or uninstalled packages -->
         <receiver
             android:name=".receiver.PackageInstallReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REMOVED" />
                 <data android:scheme="package" />
             </intent-filter>
             <intent-filter>
@@ -76,6 +77,7 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="ru.evilraider.adguardsplit.ACTION_PACKAGE_INSTALLED_FROM_HOOK" />
+                <action android:name="ru.evilraider.adguardsplit.ACTION_PACKAGE_REMOVED_FROM_HOOK" />
             </intent-filter>
         </receiver>
 
@@ -92,6 +94,7 @@
             <intent-filter>
                 <action android:name="ru.evilraider.adguardsplit.SET_MODE" />
                 <action android:name="ru.evilraider.adguardsplit.SYNC" />
+                <action android:name="ru.evilraider.adguardsplit.ACTION_PERSIST_TASKER_OVERRIDE" />
             </intent-filter>
         </receiver>
 

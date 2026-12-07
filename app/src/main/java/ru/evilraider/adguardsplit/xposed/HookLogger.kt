@@ -32,8 +32,7 @@ object HookLogger {
 
     private val queue = ConcurrentLinkedQueue<String>()
     private val queueSize = AtomicInteger(0)
-    private val schedulerStarted = AtomicBoolean(false)
-    private val flushScheduled = AtomicBoolean(false)
+    private val scheduledFlush = AtomicBoolean(false)
 
     private val executor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "SplitProxyLogFlusher").apply { isDaemon = true }
@@ -103,7 +102,7 @@ object HookLogger {
     }
 
     fun flushNow() {
-        executor.execute { flushInternal() }
+        executor.execute { drainAndWriteAll() }
     }
 
     private fun enqueue(payload: String) {
@@ -115,40 +114,40 @@ object HookLogger {
         queue.offer("$ts | $payload")
         val size = queueSize.incrementAndGet()
 
-        if (schedulerStarted.compareAndSet(false, true)) {
-            executor.scheduleWithFixedDelay(
-                { flushInternal() },
-                FLUSH_INTERVAL_SEC,
+        if (size >= FLUSH_BATCH_THRESHOLD) {
+            scheduledFlush.set(false)
+            executor.execute { drainAndWriteAll() }
+        } else if (scheduledFlush.compareAndSet(false, true)) {
+            executor.schedule(
+                {
+                    scheduledFlush.set(false)
+                    drainAndWriteAll()
+                },
                 FLUSH_INTERVAL_SEC,
                 TimeUnit.SECONDS
             )
         }
-        if (size >= FLUSH_BATCH_THRESHOLD && flushScheduled.compareAndSet(false, true)) {
-            executor.execute {
-                flushScheduled.set(false)
-                flushInternal()
-            }
-        }
     }
 
-    private fun flushInternal() {
+    private fun drainAndWriteAll() {
         val ctx = HookState.appContextRef.get() ?: return
-        val batch = ArrayList<String>(64)
-        while (batch.size < 100) {
-            val line = queue.poll() ?: break
-            queueSize.decrementAndGet()
-            batch.add(line)
-        }
-        if (batch.isEmpty()) return
-
-        try {
-            val uri = Uri.parse("content://${Constants.PROVIDER_AUTHORITY}")
-            val extras = Bundle().apply {
-                putStringArrayList(Constants.EXTRA_LOG_LINES, batch)
+        while (true) {
+            val batch = ArrayList<String>(64)
+            while (batch.size < 100) {
+                val line = queue.poll() ?: break
+                queueSize.decrementAndGet()
+                batch.add(line)
             }
-            ctx.contentResolver.call(uri, Constants.PROVIDER_METHOD_APPEND_LOGS, null, extras)
-        } catch (_: Throwable) {
-            // Companion app may be upgrading or unavailable; drop silently to never impact AdGuard
+            if (batch.isEmpty()) break
+            try {
+                val uri = Uri.parse("content://${Constants.PROVIDER_AUTHORITY}")
+                val extras = Bundle().apply {
+                    putStringArrayList(Constants.EXTRA_LOG_LINES, batch)
+                }
+                ctx.contentResolver.call(uri, Constants.PROVIDER_METHOD_APPEND_LOGS, null, extras)
+            } catch (_: Throwable) {
+                break
+            }
         }
     }
 }

@@ -79,6 +79,12 @@ data class SplitConfig(
         knownPackages = knownPackages + packageName
     )
 
+    fun removePackage(packageName: String): SplitConfig = copy(
+        wifiWhitelist = wifiWhitelist - packageName,
+        mobileBlacklist = mobileBlacklist - packageName,
+        knownPackages = knownPackages - packageName
+    )
+
     fun toJson(includeKnownPackages: Boolean = true): String {
         val obj = JSONObject()
         obj.put("version", 2)
@@ -105,28 +111,47 @@ data class SplitConfig(
         fun fromJson(json: String?): SplitConfig {
             if (json.isNullOrBlank()) return SplitConfig()
             return try {
-                val obj = JSONObject(json)
-                SplitConfig(
-                    enabled = obj.optBoolean("enabled", true),
-                    modeOverride = ModeOverride.fromWire(obj.optString("modeOverride", "auto")),
-                    wifiWhitelist = obj.optJSONArray("wifiWhitelist").toStringSet(),
-                    mobileBlacklist = obj.optJSONArray("mobileBlacklist").toStringSet(),
-                    knownPackages = obj.optJSONArray("knownPackages").toStringSet(),
-                    quarantineNewApps = obj.optBoolean("quarantineNewApps", true),
-                    autoSwitchProxy = obj.optBoolean("autoSwitchProxy", false),
-                    wifiProxyName = obj.optString("wifiProxyName", ""),
-                    mobileProxyName = obj.optString("mobileProxyName", ""),
-                    systemUidWifiVpn = obj.optBoolean("systemUidWifiVpn", false),
-                    systemUidMobileVpn = obj.optBoolean("systemUidMobileVpn", false),
-                    debugLogging = obj.optBoolean("debugLogging", false),
-                    redirectAdGuardProxyAppsScreen =
-                        obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
-                    initialized = obj.optBoolean("initialized", false)
-                )
+                parseJsonObject(JSONObject(json))
             } catch (_: Throwable) {
                 SplitConfig()
             }
         }
+
+        /**
+         * Validates user-selected backup JSON before replacing active configuration.
+         * Throws IllegalArgumentException if file is not a valid AdGuard Split Proxy backup.
+         */
+        fun fromJsonStrict(json: String?): SplitConfig {
+            if (json.isNullOrBlank()) {
+                throw IllegalArgumentException("Empty config")
+            }
+            val obj = JSONObject(json)
+            if (!obj.has("wifiWhitelist") || !obj.has("mobileBlacklist")) {
+                throw IllegalArgumentException("Missing whitelist/blacklist fields")
+            }
+            if (obj.opt("wifiWhitelist") !is JSONArray || obj.opt("mobileBlacklist") !is JSONArray) {
+                throw IllegalArgumentException("Invalid list format")
+            }
+            return parseJsonObject(obj)
+        }
+
+        private fun parseJsonObject(obj: JSONObject): SplitConfig = SplitConfig(
+            enabled = obj.optBoolean("enabled", true),
+            modeOverride = ModeOverride.fromWire(obj.optString("modeOverride", "auto")),
+            wifiWhitelist = obj.optJSONArray("wifiWhitelist").toStringSet(),
+            mobileBlacklist = obj.optJSONArray("mobileBlacklist").toStringSet(),
+            knownPackages = obj.optJSONArray("knownPackages").toStringSet(),
+            quarantineNewApps = obj.optBoolean("quarantineNewApps", true),
+            autoSwitchProxy = obj.optBoolean("autoSwitchProxy", false),
+            wifiProxyName = obj.optString("wifiProxyName", ""),
+            mobileProxyName = obj.optString("mobileProxyName", ""),
+            systemUidWifiVpn = obj.optBoolean("systemUidWifiVpn", false),
+            systemUidMobileVpn = obj.optBoolean("systemUidMobileVpn", false),
+            debugLogging = obj.optBoolean("debugLogging", false),
+            redirectAdGuardProxyAppsScreen =
+                obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
+            initialized = obj.optBoolean("initialized", false)
+        )
 
         private fun JSONArray?.toStringSet(): Set<String> {
             if (this == null) return emptySet()

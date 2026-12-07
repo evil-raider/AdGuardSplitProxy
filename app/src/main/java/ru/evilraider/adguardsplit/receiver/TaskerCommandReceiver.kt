@@ -55,6 +55,22 @@ class TaskerCommandReceiver : BroadcastReceiver() {
                 } catch (_: Throwable) {
                 }
             }
+
+            Constants.ACTION_PERSIST_TASKER_OVERRIDE -> {
+                val rawMode = intent.getStringExtra(Constants.EXTRA_MODE)?.trim()?.lowercase()
+                ConfigStore.update(context, notifyAdGuard = false) { cfg ->
+                    when (rawMode) {
+                        "off", "disable", "disabled", "passthrough" -> cfg.copy(enabled = false)
+                        "on", "enable", "enabled" -> cfg.copy(enabled = true)
+                        "auto" -> cfg.copy(enabled = true, modeOverride = ModeOverride.AUTO)
+                        "wifi_all_vpn", "wifi", "wi-fi", "wlan" ->
+                            cfg.copy(enabled = true, modeOverride = ModeOverride.WIFI_ALL_VPN)
+                        "mobile_all_direct", "mobile", "cellular", "cell" ->
+                            cfg.copy(enabled = true, modeOverride = ModeOverride.MOBILE_ALL_DIRECT)
+                        else -> cfg
+                    }
+                }
+            }
         }
     }
 }

@@ -24,6 +24,10 @@ object Constants {
     const val ACTION_PONG = "ru.evilraider.adguardsplit.ACTION_PONG"
     const val ACTION_PACKAGE_INSTALLED_FROM_HOOK =
         "ru.evilraider.adguardsplit.ACTION_PACKAGE_INSTALLED_FROM_HOOK"
+    const val ACTION_PACKAGE_REMOVED_FROM_HOOK =
+        "ru.evilraider.adguardsplit.ACTION_PACKAGE_REMOVED_FROM_HOOK"
+    const val ACTION_PERSIST_TASKER_OVERRIDE =
+        "ru.evilraider.adguardsplit.ACTION_PERSIST_TASKER_OVERRIDE"
 
     // Tasker / External -> Module or AdGuard AutomationReceiver
     const val ACTION_SET_MODE = "ru.evilraider.adguardsplit.SET_MODE"
@@ -44,6 +48,8 @@ object Constants {
     const val EXTRA_CURRENT_NETWORK = "current_network"
     const val EXTRA_PATCHED_COUNT = "patched_count"
     const val EXTRA_LAST_PROXY_SWITCH = "last_proxy_switch"
+    const val EXTRA_LAST_PROXY_ERROR = "last_proxy_error"
+    const val EXTRA_ADGUARD_PROXY_NAMES = "adguard_proxy_names"
     const val EXTRA_EFFECTIVE_MODE = "effective_mode"
     const val EXTRA_ADGUARD_PROXY_ENABLED = "adguard_proxy_enabled"
     const val EXTRA_ADGUARD_BYPASSED_PACKAGES = "adguard_bypassed_packages"

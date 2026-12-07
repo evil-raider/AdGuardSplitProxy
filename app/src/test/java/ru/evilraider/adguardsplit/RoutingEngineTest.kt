@@ -135,5 +135,24 @@ class RoutingEngineTest {
         assertFalse(restored.isProxiedOnMobile("ru.bank"))
         assertEquals("FlClash-WiFi", RoutingEngine.targetProxyName(restored, NetworkKind.WIFI))
         assertEquals("FlClash-Mobile", RoutingEngine.targetProxyName(restored, NetworkKind.MOBILE))
+
+        val strict = SplitConfig.fromJsonStrict(original.toJson(includeKnownPackages = false))
+        assertEquals(original.wifiWhitelist, strict.wifiWhitelist)
+        assertEquals(original.mobileBlacklist, strict.mobileBlacklist)
+
+        val cleaned = original.removePackage("com.one").removePackage("ru.bank")
+        assertFalse("com.one" in cleaned.wifiWhitelist)
+        assertFalse("com.one" in cleaned.knownPackages)
+        assertFalse("ru.bank" in cleaned.mobileBlacklist)
+    }
+
+    @Test(expected = Exception::class)
+    fun strictImportRejectsUnrelatedJson() {
+        SplitConfig.fromJsonStrict("""{"proxies": [], "rules": []}""")
+    }
+
+    @Test(expected = Exception::class)
+    fun strictImportRejectsMalformedJson() {
+        SplitConfig.fromJsonStrict("not a json file")
     }
 }

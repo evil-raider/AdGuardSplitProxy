@@ -47,7 +47,7 @@ object NewAppNotifier {
         }
 
         val appLabel = customLabel ?: resolveAppLabel(context, packageName)
-        val notificationId = (packageName.hashCode() and 0x7FFFFFFF).coerceAtLeast(1000)
+        val notificationId = (packageName.hashCode() and 0x0FFFFFFF).coerceAtLeast(1000)
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

@@ -22,15 +22,45 @@ class PackageInstallReceiver : BroadcastReceiver() {
                 handleNewPackage(context, packageName)
             }
 
+            Intent.ACTION_PACKAGE_REMOVED -> {
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                    // App update, not an uninstall
+                    return
+                }
+                val packageName = intent.data?.schemeSpecificPart ?: return
+                handleRemovedPackage(context, packageName)
+            }
+
             Constants.ACTION_PACKAGE_INSTALLED_FROM_HOOK -> {
                 val packageName = intent.getStringExtra(Constants.EXTRA_PACKAGE_NAME) ?: return
                 handleNewPackage(context, packageName)
+            }
+
+            Constants.ACTION_PACKAGE_REMOVED_FROM_HOOK -> {
+                val packageName = intent.getStringExtra(Constants.EXTRA_PACKAGE_NAME) ?: return
+                handleRemovedPackage(context, packageName)
             }
 
             Intent.ACTION_BOOT_COMPLETED -> {
                 val config = ConfigStore.ensureInitialized(context)
                 ConfigStore.pushToAdGuard(context, config)
             }
+        }
+    }
+
+    private fun handleRemovedPackage(context: Context, packageName: String) {
+        if (packageName.isBlank() || packageName in Constants.PROTECTED_DIRECT_PACKAGES) {
+            return
+        }
+        val current = ConfigStore.load(context)
+        if (packageName !in current.knownPackages &&
+            packageName !in current.wifiWhitelist &&
+            packageName !in current.mobileBlacklist
+        ) {
+            return
+        }
+        ConfigStore.update(context, notifyAdGuard = true) { cfg ->
+            cfg.removePackage(packageName)
         }
     }
 

@@ -20,9 +20,11 @@ object HookState {
     val detectedNetwork = AtomicReference(NetworkKind.MOBILE)
     val patchedCheckerCount = AtomicInteger(0)
     val lastProxySwitch = AtomicReference("")
+    val lastProxySwitchError = AtomicReference("")
     val appContextRef = AtomicReference<Context?>(null)
     val adGuardBypassedPackages = AtomicReference<Set<String>>(emptySet())
 
+    private const val MAX_UID_CACHE_SIZE = 2048
     private val uidPackagesCache = ConcurrentHashMap<Int, Array<String>>()
     private val emptyStrings = emptyArray<String>()
 
@@ -33,11 +35,12 @@ object HookState {
         val pkgs = try {
             ctx.packageManager.getPackagesForUid(uid) ?: emptyStrings
         } catch (_: Throwable) {
-            emptyStrings
+            return emptyStrings
         }
-        if (pkgs.isNotEmpty()) {
-            uidPackagesCache[uid] = pkgs
+        if (uidPackagesCache.size > MAX_UID_CACHE_SIZE) {
+            uidPackagesCache.clear()
         }
+        uidPackagesCache[uid] = pkgs
         return pkgs
     }
 

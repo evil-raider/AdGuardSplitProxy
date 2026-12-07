@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.chip.Chip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,6 +40,11 @@ class AppsFragment : Fragment() {
     private var allRawApps: List<RawApp> = emptyList()
     private var searchQuery: String = ""
     private var activeFilter: FilterMode = FilterMode.ALL
+    private var preSearchFilter: FilterMode? = null
+    private var suppressChipListener = false
+
+    private var defaultChipBg: ColorStateList? = null
+    private var defaultChipText: ColorStateList? = null
 
     private var pongReceiver: BroadcastReceiver? = null
     private var liveHookResponded: Boolean = false
@@ -51,7 +57,11 @@ class AppsFragment : Fragment() {
     private data class RawApp(
         val packageName: String,
         val label: String,
-        val isSystem: Boolean
+        /**
+         * Matches Android Settings -> Apps ("Установленные" vs "Показать системные процессы"):
+         * true = pure hidden background system process (system && !updatedSystem && no launcher icon).
+         */
+        val isHiddenSystemProcess: Boolean
     )
 
     private enum class FilterMode {
@@ -69,6 +79,9 @@ class AppsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        defaultChipBg = binding.chipAll.chipBackgroundColor
+        defaultChipText = binding.chipAll.textColors
 
         adapter = AppsAdapter(
             pm = requireContext().packageManager,
@@ -108,13 +121,21 @@ class AppsFragment : Fragment() {
         binding.searchEdit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                searchQuery = s?.toString()?.trim().orEmpty()
+                val nextQuery = s?.toString()?.trim().orEmpty()
+                if (searchQuery.isEmpty() && nextQuery.isNotEmpty()) {
+                    preSearchFilter = activeFilter
+                } else if (searchQuery.isNotEmpty() && nextQuery.isEmpty()) {
+                    preSearchFilter?.let { activeFilter = it }
+                    preSearchFilter = null
+                }
+                searchQuery = nextQuery
                 refreshDisplayedList()
             }
             override fun afterTextChanged(s: Editable?) {}
         })
 
         binding.filterChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (suppressChipListener) return@setOnCheckedStateChangeListener
             activeFilter = when (checkedIds.firstOrNull()) {
                 R.id.chipWifiVpn -> FilterMode.WIFI_VPN
                 R.id.chipMobileBypass -> FilterMode.MOBILE_BYPASS
@@ -122,11 +143,16 @@ class AppsFragment : Fragment() {
                 R.id.chipSystem -> FilterMode.SYSTEM
                 else -> FilterMode.ALL
             }
+            if (searchQuery.isEmpty()) {
+                preSearchFilter = null
+            }
             refreshDisplayedList()
         }
 
         val initialQuery = arguments?.getString(Constants.EXTRA_PACKAGE_NAME)
         if (!initialQuery.isNullOrBlank()) {
+            preSearchFilter = activeFilter
+            searchQuery = initialQuery.trim()
             binding.searchEdit.setText(initialQuery)
         }
 
@@ -181,7 +207,6 @@ class AppsFragment : Fragment() {
         if (allRawApps.isNotEmpty()) {
             refreshDisplayedList()
         }
-        // Query live status & TUN-bypassed packages directly from AdGuard's process
         ConfigStore.sendPingToAdGuard(requireContext())
     }
 
@@ -209,6 +234,19 @@ class AppsFragment : Fragment() {
                 val ctx = context ?: return@withContext emptyList<RawApp>()
                 ConfigStore.ensureInitialized(ctx)
                 val pm = ctx.packageManager
+
+                // Single fast IPC query to know which apps have launcher icons (like Android Settings -> Apps)
+                val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val launcherActivities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(launcherIntent, 0)
+                }
+                val launcherPackages = launcherActivities
+                    .mapNotNull { it.activityInfo?.packageName }
+                    .toHashSet()
+
                 val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
                 } else {
@@ -220,14 +258,19 @@ class AppsFragment : Fragment() {
                     .map { info ->
                         val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                             (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                        val hasLauncher = info.packageName in launcherPackages
+                        val isHiddenSys = isSys && !hasLauncher
                         val label = try {
                             pm.getApplicationLabel(info).toString().ifBlank { info.packageName }
                         } catch (_: Throwable) {
                             info.packageName
                         }
-                        RawApp(info.packageName, label, isSys)
+                        RawApp(info.packageName, label, isHiddenSys)
                     }
-                    .sortedWith(compareBy<RawApp> { it.isSystem }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+                    .sortedWith(
+                        compareBy<RawApp> { it.isHiddenSystemProcess }
+                            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+                    )
                     .toList()
             }
             if (_binding == null) return@launch
@@ -237,6 +280,30 @@ class AppsFragment : Fragment() {
         }
     }
 
+    private fun matchesMode(app: RawApp, mode: FilterMode, cfg: SplitConfig): Boolean = when (mode) {
+        FilterMode.ALL -> !app.isHiddenSystemProcess
+        FilterMode.WIFI_VPN -> cfg.isProxiedOnWifi(app.packageName)
+        FilterMode.MOBILE_BYPASS -> !cfg.isProxiedOnMobile(app.packageName)
+        FilterMode.ADGUARD_BYPASSED -> app.packageName in adGuardBypassedPackages
+        FilterMode.SYSTEM -> app.isHiddenSystemProcess
+    }
+
+    private fun chipForMode(mode: FilterMode): Chip = when (mode) {
+        FilterMode.ALL -> binding.chipAll
+        FilterMode.WIFI_VPN -> binding.chipWifiVpn
+        FilterMode.MOBILE_BYPASS -> binding.chipMobileBypass
+        FilterMode.ADGUARD_BYPASSED -> binding.chipAdGuardBypassed
+        FilterMode.SYSTEM -> binding.chipSystem
+    }
+
+    private fun baseTitleForMode(mode: FilterMode): String = when (mode) {
+        FilterMode.ALL -> getString(R.string.filter_all)
+        FilterMode.WIFI_VPN -> getString(R.string.filter_wifi_vpn)
+        FilterMode.MOBILE_BYPASS -> getString(R.string.filter_mobile_bypass)
+        FilterMode.ADGUARD_BYPASSED -> getString(R.string.filter_adguard_bypassed)
+        FilterMode.SYSTEM -> getString(R.string.filter_system)
+    }
+
     private fun refreshDisplayedList() {
         val ctx = context ?: return
         val cfg = ConfigStore.load(ctx)
@@ -244,16 +311,66 @@ class AppsFragment : Fragment() {
         updateSystemUidRow(cfg)
 
         val q = searchQuery.lowercase()
+
+        if (q.isEmpty()) {
+            // Restore all 5 chips to normal appearance
+            for (mode in FilterMode.values()) {
+                val chip = chipForMode(mode)
+                chip.visibility = View.VISIBLE
+                chip.text = baseTitleForMode(mode)
+                defaultChipBg?.let { chip.chipBackgroundColor = it }
+                defaultChipText?.let { chip.setTextColor(it) }
+            }
+            suppressChipListener = true
+            try {
+                binding.filterChipGroup.check(chipForMode(activeFilter).id)
+            } finally {
+                suppressChipListener = false
+            }
+        } else {
+            // Search across all apps and compute counts per filter chip
+            val queryMatches = allRawApps.filter { app ->
+                app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
+            }
+            val counts = EnumMapCompat.countPerMode(queryMatches, cfg, adGuardBypassedPackages)
+
+            // If activeFilter has 0 matches, automatically select the first non-empty filter so user sees results immediately
+            if ((counts[activeFilter] ?: 0) == 0) {
+                val firstMatching = FilterMode.values().firstOrNull { (counts[it] ?: 0) > 0 }
+                if (firstMatching != null) {
+                    activeFilter = firstMatching
+                }
+            }
+
+            val greenBg = ContextCompat.getColor(ctx, R.color.wifi_active)
+            val greenSelectedBg = Color.parseColor("#145C40")
+
+            suppressChipListener = true
+            try {
+                for (mode in FilterMode.values()) {
+                    val chip = chipForMode(mode)
+                    val cnt = counts[mode] ?: 0
+                    if (cnt > 0) {
+                        chip.visibility = View.VISIBLE
+                        chip.text = "${baseTitleForMode(mode)} ($cnt)"
+                        val isSelected = mode == activeFilter
+                        chip.chipBackgroundColor = ColorStateList.valueOf(
+                            if (isSelected) greenSelectedBg else greenBg
+                        )
+                        chip.setTextColor(Color.WHITE)
+                    } else {
+                        chip.visibility = View.GONE
+                    }
+                }
+                binding.filterChipGroup.check(chipForMode(activeFilter).id)
+            } finally {
+                suppressChipListener = false
+            }
+        }
+
         val entries = allRawApps.asSequence()
             .filter { app ->
-                val matchesFilter = when (activeFilter) {
-                    FilterMode.ALL -> !app.isSystem
-                    FilterMode.WIFI_VPN -> cfg.isProxiedOnWifi(app.packageName)
-                    FilterMode.MOBILE_BYPASS -> !cfg.isProxiedOnMobile(app.packageName)
-                    FilterMode.ADGUARD_BYPASSED -> app.packageName in adGuardBypassedPackages
-                    FilterMode.SYSTEM -> app.isSystem
-                }
-                if (!matchesFilter) return@filter false
+                if (!matchesMode(app, activeFilter, cfg)) return@filter false
                 if (q.isEmpty()) return@filter true
                 app.label.lowercase().contains(q) || app.packageName.lowercase().contains(q)
             }
@@ -261,7 +378,7 @@ class AppsFragment : Fragment() {
                 AppEntry(
                     packageName = app.packageName,
                     label = app.label,
-                    isSystem = app.isSystem,
+                    isSystem = app.isHiddenSystemProcess,
                     wifiVpn = cfg.isProxiedOnWifi(app.packageName),
                     mobileVpn = cfg.isProxiedOnMobile(app.packageName),
                     adGuardBypassed = app.packageName in adGuardBypassedPackages
@@ -270,7 +387,38 @@ class AppsFragment : Fragment() {
             .toList()
 
         adapter.submitList(entries)
-        binding.appsCountLabel.text = "Показано: ${entries.size} (цвет = через VPN)"
+        binding.appsCountLabel.text = if (q.isEmpty()) {
+            "Показано: ${entries.size} (цвет = через VPN)"
+        } else {
+            "Найдено: ${entries.size} (цвет = через VPN)"
+        }
+    }
+
+    private object EnumMapCompat {
+        fun countPerMode(
+            apps: List<RawApp>,
+            cfg: SplitConfig,
+            bypassed: Set<String>
+        ): Map<FilterMode, Int> {
+            var all = 0
+            var wifi = 0
+            var mobBypass = 0
+            var agBypass = 0
+            var sys = 0
+            for (app in apps) {
+                if (!app.isHiddenSystemProcess) all++ else sys++
+                if (cfg.isProxiedOnWifi(app.packageName)) wifi++
+                if (!cfg.isProxiedOnMobile(app.packageName)) mobBypass++
+                if (app.packageName in bypassed) agBypass++
+            }
+            return mapOf(
+                FilterMode.ALL to all,
+                FilterMode.WIFI_VPN to wifi,
+                FilterMode.MOBILE_BYPASS to mobBypass,
+                FilterMode.ADGUARD_BYPASSED to agBypass,
+                FilterMode.SYSTEM to sys
+            )
+        }
     }
 
     private fun updateSystemUidRow(cfg: SplitConfig) {

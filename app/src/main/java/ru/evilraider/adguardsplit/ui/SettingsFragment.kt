@@ -8,9 +8,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
@@ -32,6 +35,8 @@ class SettingsFragment : Fragment() {
 
     private var pongReceiver: BroadcastReceiver? = null
     private var suppressListeners = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pingTimeoutRunnable: Runnable? = null
 
     private val exportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -56,8 +61,7 @@ class SettingsFragment : Fragment() {
         if (uri == null) return@registerForActivityResult
         try {
             val raw = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            if (raw.isNullOrBlank()) throw IllegalArgumentException("Empty file")
-            val imported = SplitConfig.fromJson(raw)
+            val imported = SplitConfig.fromJsonStrict(raw)
             val existingKnown = ConfigStore.load(ctx).knownPackages
             ConfigStore.save(
                 ctx,
@@ -137,16 +141,26 @@ class SettingsFragment : Fragment() {
 
         binding.switchAutoProxy.setOnCheckedChangeListener { _, isChecked ->
             if (suppressListeners) return@setOnCheckedChangeListener
-            ConfigStore.update(requireContext()) { it.copy(autoSwitchProxy = isChecked) }
-        }
-
-        binding.btnSaveProxies.setOnClickListener {
             val wifiProxy = binding.editWifiProxy.text?.toString()?.trim().orEmpty()
             val mobileProxy = binding.editMobileProxy.text?.toString()?.trim().orEmpty()
             ConfigStore.update(requireContext()) {
-                it.copy(wifiProxyName = wifiProxy, mobileProxyName = mobileProxy)
+                it.copy(
+                    autoSwitchProxy = isChecked,
+                    wifiProxyName = wifiProxy,
+                    mobileProxyName = mobileProxy
+                )
             }
-            Toast.makeText(requireContext(), "Имена прокси сохранены и отправлены в AdGuard", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.editWifiProxy.setOnItemClickListener { _, _, _, _ ->
+            saveProxyInputsIfChanged(showToast = false)
+        }
+        binding.editMobileProxy.setOnItemClickListener { _, _, _, _ ->
+            saveProxyInputsIfChanged(showToast = false)
+        }
+
+        binding.btnSaveProxies.setOnClickListener {
+            saveProxyInputsIfChanged(showToast = true, forcePush = true)
         }
 
         binding.switchDebugLogging.setOnCheckedChangeListener { _, isChecked ->
@@ -172,6 +186,7 @@ class SettingsFragment : Fragment() {
 
         binding.btnPingHook.setOnClickListener {
             binding.hookDiagText.text = "Отправлен запрос в процесс AdGuard…"
+            schedulePingTimeout()
             ConfigStore.pushToAdGuard(requireContext())
             ConfigStore.sendPingToAdGuard(requireContext())
         }
@@ -196,13 +211,32 @@ class SettingsFragment : Fragment() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent?) {
                 if (intent?.action != Constants.ACTION_PONG || _binding == null) return
+                cancelPingTimeout()
+
                 val net = intent.getStringExtra(Constants.EXTRA_CURRENT_NETWORK) ?: "?"
                 val eff = intent.getStringExtra(Constants.EXTRA_EFFECTIVE_MODE) ?: "?"
                 val patched = intent.getIntExtra(Constants.EXTRA_PATCHED_COUNT, 0)
                 val lastProxy = intent.getStringExtra(Constants.EXTRA_LAST_PROXY_SWITCH).orEmpty()
+                val lastProxyErr = intent.getStringExtra(Constants.EXTRA_LAST_PROXY_ERROR).orEmpty()
+                val proxyNames = intent.getStringArrayListExtra(Constants.EXTRA_ADGUARD_PROXY_NAMES)
                 val proxyState = intent.getIntExtra(Constants.EXTRA_ADGUARD_PROXY_ENABLED, -1)
                 val bypassedCount =
                     intent.getStringArrayListExtra(Constants.EXTRA_ADGUARD_BYPASSED_PACKAGES)?.size ?: 0
+
+                if (!proxyNames.isNullOrEmpty()) {
+                    val adapterWifi = ArrayAdapter(
+                        requireContext(),
+                        android.R.layout.simple_dropdown_item_1line,
+                        proxyNames
+                    )
+                    val adapterMobile = ArrayAdapter(
+                        requireContext(),
+                        android.R.layout.simple_dropdown_item_1line,
+                        proxyNames
+                    )
+                    binding.editWifiProxy.setAdapter(adapterWifi)
+                    binding.editMobileProxy.setAdapter(adapterMobile)
+                }
 
                 val proxyStateLabel = when (proxyState) {
                     1 -> "ВКЛ"
@@ -223,10 +257,11 @@ class SettingsFragment : Fragment() {
                 }
 
                 val proxyInfo = if (lastProxy.isNotBlank()) "\nПоследний прокси: $lastProxy" else ""
+                val errInfo = if (lastProxyErr.isNotBlank()) "\n⚠ Ошибка прокси: $lastProxyErr" else ""
                 binding.hookDiagText.text =
                     "Связь с AdGuard установлена!\n" +
                         "Сеть: $net • Правило: $eff\n" +
-                        "Прокси в AdGuard: $proxyStateLabel • Пропатчено: $patched • Исключено в TUN: $bypassedCount$proxyInfo"
+                        "Прокси в AdGuard: $proxyStateLabel • Пропатчено: $patched • Исключено в TUN: $bypassedCount$proxyInfo$errInfo"
             }
         }
         pongReceiver = receiver
@@ -245,8 +280,14 @@ class SettingsFragment : Fragment() {
         ConfigStore.sendPingToAdGuard(requireContext())
     }
 
+    override fun onPause() {
+        super.onPause()
+        saveProxyInputsIfChanged(showToast = false)
+    }
+
     override fun onStop() {
         super.onStop()
+        cancelPingTimeout()
         pongReceiver?.let {
             try {
                 requireContext().unregisterReceiver(it)
@@ -254,6 +295,37 @@ class SettingsFragment : Fragment() {
             }
         }
         pongReceiver = null
+    }
+
+    private fun saveProxyInputsIfChanged(showToast: Boolean, forcePush: Boolean = false) {
+        val ctx = context ?: return
+        val wifiProxy = binding.editWifiProxy.text?.toString()?.trim().orEmpty()
+        val mobileProxy = binding.editMobileProxy.text?.toString()?.trim().orEmpty()
+        val current = ConfigStore.load(ctx)
+        if (forcePush || wifiProxy != current.wifiProxyName || mobileProxy != current.mobileProxyName) {
+            ConfigStore.update(ctx) {
+                it.copy(wifiProxyName = wifiProxy, mobileProxyName = mobileProxy)
+            }
+            if (showToast) {
+                Toast.makeText(ctx, "Имена прокси сохранены и отправлены в AdGuard", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun schedulePingTimeout() {
+        cancelPingTimeout()
+        val r = Runnable {
+            if (_binding == null) return@Runnable
+            binding.hookDiagText.text =
+                "Нет ответа от AdGuard — проверьте, что AdGuard запущен и модуль включён в LSPosed."
+        }
+        pingTimeoutRunnable = r
+        mainHandler.postDelayed(r, 2000L)
+    }
+
+    private fun cancelPingTimeout() {
+        pingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        pingTimeoutRunnable = null
     }
 
     private fun shareLatestLog() {
@@ -311,8 +383,8 @@ class SettingsFragment : Fragment() {
             updateModeDescription(cfg.modeOverride)
             binding.switchQuarantine.isChecked = cfg.quarantineNewApps
             binding.switchAutoProxy.isChecked = cfg.autoSwitchProxy
-            binding.editWifiProxy.setText(cfg.wifiProxyName)
-            binding.editMobileProxy.setText(cfg.mobileProxyName)
+            binding.editWifiProxy.setText(cfg.wifiProxyName, false)
+            binding.editMobileProxy.setText(cfg.mobileProxyName, false)
             binding.switchDebugLogging.isChecked = cfg.debugLogging
             binding.switchRedirectAdGuardUi.isChecked = cfg.redirectAdGuardProxyAppsScreen
         } finally {
@@ -321,6 +393,7 @@ class SettingsFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        cancelPingTimeout()
         super.onDestroyView()
         _binding = null
     }
