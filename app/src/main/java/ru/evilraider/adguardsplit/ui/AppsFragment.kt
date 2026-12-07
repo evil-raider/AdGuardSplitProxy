@@ -55,7 +55,7 @@ class AppsFragment : Fragment() {
     )
 
     private enum class FilterMode {
-        ALL, WIFI_VPN, MOBILE_BYPASS, SYSTEM
+        ALL, WIFI_VPN, MOBILE_BYPASS, ADGUARD_BYPASSED, SYSTEM
     }
 
     override fun onCreateView(
@@ -118,6 +118,7 @@ class AppsFragment : Fragment() {
             activeFilter = when (checkedIds.firstOrNull()) {
                 R.id.chipWifiVpn -> FilterMode.WIFI_VPN
                 R.id.chipMobileBypass -> FilterMode.MOBILE_BYPASS
+                R.id.chipAdGuardBypassed -> FilterMode.ADGUARD_BYPASSED
                 R.id.chipSystem -> FilterMode.SYSTEM
                 else -> FilterMode.ALL
             }
@@ -249,6 +250,7 @@ class AppsFragment : Fragment() {
                     FilterMode.ALL -> !app.isSystem
                     FilterMode.WIFI_VPN -> cfg.isProxiedOnWifi(app.packageName)
                     FilterMode.MOBILE_BYPASS -> !cfg.isProxiedOnMobile(app.packageName)
+                    FilterMode.ADGUARD_BYPASSED -> app.packageName in adGuardBypassedPackages
                     FilterMode.SYSTEM -> app.isSystem
                 }
                 if (!matchesFilter) return@filter false
@@ -298,7 +300,7 @@ class AppsFragment : Fragment() {
         val effectiveEnabled = liveHookEnabled ?: cfg.enabled
         val effectiveMode = liveHookMode ?: cfg.modeOverride
         val modeName = when {
-            !effectiveEnabled -> "Выключен"
+            !effectiveEnabled -> "Выкл"
             effectiveMode == ModeOverride.AUTO -> "Списки"
             effectiveMode == ModeOverride.WIFI_ALL_VPN -> "Весь Wi-Fi → VPN"
             else -> "Вся моб. → прямо"
@@ -310,7 +312,7 @@ class AppsFragment : Fragment() {
             else -> null
         }
 
-        val proxyWarn = if (liveAdGuardProxyState == 0) " • Прокси AdGuard ВЫКЛ" else ""
+        val netPart = if (netLabel != null) " • $netLabel" else ""
 
         if (active) {
             binding.statusBanner.setCardBackgroundColor(
@@ -319,15 +321,20 @@ class AppsFragment : Fragment() {
                     if (liveAdGuardProxyState == 0 || !effectiveEnabled) R.color.status_warn_bg else R.color.status_ok_bg
                 )
             )
-            binding.statusTitle.text = getString(R.string.status_module_active)
-            val netPart = if (netLabel != null) " • $netLabel" else ""
-            binding.statusSubtitle.text = "Режим: $modeName$netPart$proxyWarn"
+            binding.statusTitle.text =
+                "${getString(R.string.status_module_active)} • $modeName$netPart"
+            if (liveAdGuardProxyState == 0) {
+                binding.statusSubtitle.text = "Прокси в AdGuard выключен — всё идёт напрямую"
+                binding.statusSubtitle.visibility = View.VISIBLE
+            } else {
+                binding.statusSubtitle.visibility = View.GONE
+            }
         } else {
             binding.statusBanner.setCardBackgroundColor(
                 ContextCompat.getColor(ctx, R.color.status_warn_bg)
             )
             binding.statusTitle.text = getString(R.string.status_module_inactive)
-            binding.statusSubtitle.text = "Режим: $modeName"
+            binding.statusSubtitle.visibility = View.GONE
         }
     }
 
