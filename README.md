@@ -21,7 +21,7 @@ LSPosed-модуль и приложение-компаньон для **AdGuard
 
 ## Модуль `mihomo_proxy` для KernelSU Next
 
-Готовый архив модуля лежит в репозитории: [`ksu-module/mihomo-proxy-ksu-v1.0.2.zip`](ksu-module/mihomo-proxy-ksu-v1.0.2.zip) (внутри официальный бинарник `MetaCubeX/mihomo v1.19.35` для `arm64-v8a` и панель `Zashboard v3.30.0`).
+Готовый архив модуля лежит в репозитории: [`ksu-module/mihomo-proxy-ksu-v1.0.3.zip`](ksu-module/mihomo-proxy-ksu-v1.0.3.zip) (внутри официальный бинарник `MetaCubeX/mihomo v1.19.35` для `arm64-v8a` и панель `Zashboard v3.30.0`).
 
 ### Зачем отдельный root-модуль вместо GUI-клиентов (FlClash / FlClashX)
 
