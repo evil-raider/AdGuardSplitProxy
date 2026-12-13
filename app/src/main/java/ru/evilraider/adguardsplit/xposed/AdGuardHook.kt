@@ -24,13 +24,19 @@ import java.util.ArrayList
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 object AdGuardHook {
 
     private val initialized = AtomicBoolean(false)
     private val builderDisallowedMap =
         Collections.synchronizedMap(WeakHashMap<Any, MutableSet<String>>())
-    private val networkSwitchCoordinator = NetworkSwitchCoordinator()
+    private val networkSwitchCoordinator = NetworkSwitchCoordinator(
+        onError = { t ->
+            XposedBridge.log("[AdGuardSplitProxy] Debounced network switch error: $t")
+            HookLogger.logEvent("NET", "Debounced switch error: ${t.message ?: t.javaClass.simpleName}")
+        }
+    )
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -64,15 +70,17 @@ object AdGuardHook {
                     val appCtx = app.applicationContext ?: app
                     HookState.appContextRef.set(appCtx)
                     HookState.loadInitialConfig(appCtx)
-                    registerNetworkMonitor(appCtx, cl)
+                    val initialResolved = registerNetworkMonitor(appCtx, cl)
                     registerControlReceivers(appCtx, cl)
                     val net = HookState.detectedNetwork.get()
                     val cfg = HookState.config.get()
-                    maybeAutoSwitchProxy(cl, cfg, net)
-                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready in ${app.javaClass.name} (network=$net)")
+                    if (initialResolved) {
+                        maybeAutoSwitchProxy(cl, cfg, net)
+                    }
+                    XposedBridge.log("[AdGuardSplitProxy] Runtime hooks ready in ${app.javaClass.name} (network=$net, resolved=$initialResolved)")
                     HookLogger.logEvent(
                         "INIT",
-                        "Hooks ready in ${app.javaClass.name} | net=$net enabled=${cfg.enabled} mode=${cfg.modeOverride} " +
+                        "Hooks ready in ${app.javaClass.name} | net=$net resolved=$initialResolved enabled=${cfg.enabled} mode=${cfg.modeOverride} " +
                             "wifiWhitelist=${cfg.wifiWhitelist.size} mobileBlacklist=${cfg.mobileBlacklist.size} " +
                             "sysUid(wifi=${cfg.systemUidWifiVpn},mob=${cfg.systemUidMobileVpn})"
                     )
@@ -451,6 +459,7 @@ object AdGuardHook {
         }
         HookState.config.set(updated)
         networkSwitchCoordinator.cancelPending()
+        AdGuardProxySwitcher.resetLastSwitched()
         if (!proxyOverride.isNullOrEmpty()) {
             AdGuardProxySwitcher.switchProxyAsync(cl, proxyOverride)
         } else {
@@ -472,34 +481,99 @@ object AdGuardHook {
         HookLogger.logEvent("TASKER", "Applied mode=$rawMode proxy=$proxyOverride")
     }
 
-    private fun registerNetworkMonitor(context: Context, cl: ClassLoader) {
+    private fun registerNetworkMonitor(context: Context, cl: ClassLoader): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return
+            ?: return false
+
+        val initialResolved = AtomicBoolean(false)
+        val latestObserved = AtomicReference<NetworkKind?>(null)
+        val capLock = Any()
+        var lastCapNetwork: Network? = null
+        var lastCapSig = -1
+
+        fun capabilitiesSignature(caps: NetworkCapabilities): Int {
+            var sig = 0
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) sig = sig or 1
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) sig = sig or 2
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) sig = sig or 4
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) sig = sig or 8
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) sig = sig or 16
+            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) sig = sig or 32
+            return sig
+        }
+
+        fun resetCapCache() {
+            synchronized(capLock) {
+                lastCapNetwork = null
+                lastCapSig = -1
+            }
+        }
 
         fun refreshNetworkState() {
             val detected = detectCurrentPhysicalNetwork(cm) ?: return
-            val prev = HookState.detectedNetwork.getAndSet(detected)
-            if (prev != detected) {
-                XposedBridge.log("[AdGuardSplitProxy] Network changed: $prev -> $detected")
-                HookLogger.logEvent("NET", "Physical network changed: $prev -> $detected")
-                networkSwitchCoordinator.scheduleSwitch(detected) { confirmed ->
-                    if (HookState.detectedNetwork.get() == confirmed) {
-                        maybeAutoSwitchProxy(cl, HookState.config.get(), confirmed)
-                    }
+            latestObserved.set(detected)
+
+            // First real physical network after cold start with no network: commit & switch immediately
+            if (initialResolved.compareAndSet(false, true)) {
+                HookState.detectedNetwork.set(detected)
+                XposedBridge.log("[AdGuardSplitProxy] Initial physical network resolved: $detected")
+                HookLogger.logEvent("NET", "Initial physical network resolved: $detected")
+                maybeAutoSwitchProxy(cl, HookState.config.get(), detected)
+                return
+            }
+
+            val committed = HookState.detectedNetwork.get()
+            if (detected == committed) {
+                // Bounced back to committed network before debounce expired -> cancel pending switch
+                networkSwitchCoordinator.cancelPending()
+                if (HookState.lastProxySwitchError.get().isNotEmpty()) {
+                    maybeAutoSwitchProxy(cl, HookState.config.get(), committed)
+                }
+                return
+            }
+
+            // Debounce BOTH HookState.detectedNetwork and AdGuard proxy switch together so rules & ports stay in sync
+            networkSwitchCoordinator.scheduleSwitch(detected) { confirmed ->
+                if (latestObserved.get() != confirmed) return@scheduleSwitch
+                val prev = HookState.detectedNetwork.getAndSet(confirmed)
+                if (prev != confirmed || HookState.lastProxySwitchError.get().isNotEmpty()) {
+                    XposedBridge.log("[AdGuardSplitProxy] Physical network confirmed: $prev -> $confirmed")
+                    HookLogger.logEvent("NET", "Physical network confirmed: $prev -> $confirmed")
+                    maybeAutoSwitchProxy(cl, HookState.config.get(), confirmed)
                 }
             }
         }
 
         // Initial detection
-        detectCurrentPhysicalNetwork(cm)?.let { initial ->
+        val initial = detectCurrentPhysicalNetwork(cm)
+        if (initial != null) {
             HookState.detectedNetwork.set(initial)
+            latestObserved.set(initial)
+            initialResolved.set(true)
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = refreshNetworkState()
-            override fun onLost(network: Network) = refreshNetworkState()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) =
+            override fun onAvailable(network: Network) {
+                resetCapCache()
                 refreshNetworkState()
+            }
+
+            override fun onLost(network: Network) {
+                resetCapCache()
+                refreshNetworkState()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                val sig = capabilitiesSignature(caps)
+                synchronized(capLock) {
+                    if (network == lastCapNetwork && sig == lastCapSig) {
+                        return
+                    }
+                    lastCapNetwork = network
+                    lastCapSig = sig
+                }
+                refreshNetworkState()
+            }
         }
 
         try {
@@ -519,13 +593,21 @@ object AdGuardHook {
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .build()
                 cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) = refreshNetworkState()
-                    override fun onLost(network: Network) = refreshNetworkState()
+                    override fun onAvailable(network: Network) {
+                        resetCapCache()
+                        refreshNetworkState()
+                    }
+
+                    override fun onLost(network: Network) {
+                        resetCapCache()
+                        refreshNetworkState()
+                    }
                 })
             } catch (t: Throwable) {
                 XposedBridge.log("[AdGuardSplitProxy] Transport($transport) NetworkCallback error: ${t.message}")
             }
         }
+        return initialResolved.get()
     }
 
     /**
@@ -548,18 +630,23 @@ object AdGuardHook {
 
             var anyWifiOrEthInternet = false
             var anyCellularInternet = false
+            var anyValidatedWifiOrEth = false
+            var anyValidatedCellular = false
             if (!activeHasWifiOrEth && !activeHasCellular) {
                 // Fallback: inspect non-VPN physical networks with internet capability
                 for (net in cm.allNetworks) {
                     val caps = cm.getNetworkCapabilities(net) ?: continue
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
                     if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                     if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
                     ) {
                         anyWifiOrEthInternet = true
+                        if (isValidated) anyValidatedWifiOrEth = true
                     } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
                         anyCellularInternet = true
+                        if (isValidated) anyValidatedCellular = true
                     }
                 }
             }
@@ -568,7 +655,9 @@ object AdGuardHook {
                 activeHasWifiOrEth = activeHasWifiOrEth,
                 activeHasCellular = activeHasCellular,
                 anyWifiOrEthInternet = anyWifiOrEthInternet,
-                anyCellularInternet = anyCellularInternet
+                anyCellularInternet = anyCellularInternet,
+                anyValidatedWifiOrEth = anyValidatedWifiOrEth,
+                anyValidatedCellular = anyValidatedCellular
             )
         } catch (_: Throwable) {
             return null
