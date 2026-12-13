@@ -21,7 +21,7 @@ LSPosed-модуль и приложение-компаньон для **AdGuard
 
 ## Модуль `mihomo_proxy` для KernelSU Next
 
-Готовый архив модуля лежит в репозитории: [`ksu-module/mihomo-proxy-ksu-v1.0.0.zip`](ksu-module/mihomo-proxy-ksu-v1.0.0.zip) (внутри официальный бинарник `MetaCubeX/mihomo v1.19.35` для `arm64-v8a` и панель `Zashboard v3.30.0`).
+Готовый архив модуля лежит в репозитории: [`ksu-module/mihomo-proxy-ksu-v1.0.1.zip`](ksu-module/mihomo-proxy-ksu-v1.0.1.zip) (внутри официальный бинарник `MetaCubeX/mihomo v1.19.35` для `arm64-v8a` и панель `Zashboard v3.30.0`).
 
 ### Зачем отдельный root-модуль вместо GUI-клиентов (FlClash / FlClashX)
 
@@ -39,6 +39,7 @@ LSPosed-модуль и приложение-компаньон для **AdGuard
 
 ### Включённые возможности и неочевидные параметры (и почему именно так)
 
+- **Обход TUN AdGuard без правки `iptables` (`routing-mark: 131072`):** метка `0x20000` (`protectedFromVpn` в Android `netd`) на всех исходящих и DNS-сокетах `mihomo` гарантирует выход трафика ядра напрямую через физический интерфейс (Wi-Fi/сотовая сеть) мимо `tun0` AdGuard без петли маршрутизации.
 - **Полный отказ от IPv6 (`ipv6: false`, `dns.ipv6: false`, `override.ip-version: ipv4-prefer`):** исключает зависания на узлах без IPv6, двойные A+AAAA запросы и утечки мимо IPv4-туннеля, не затрагивая системный `ims` (VoLTE).
 - **Keep-Alive (`keep-alive-idle: 75`, `keep-alive-interval: 15`):** в отличие от FlClash (где keep-alive на Android отключён) и `sing-box` (`300s/75s`), сокеты в простое проверяются раз в 75 с (не будят модем каждые 15 с в фоне, но укладываются в NAT-таймаут оператора), а при реальной потере связи мёртвый сокет добивается шагом в 15 с за ~3 минуты.
 - **`tcp-concurrent: true` + `unified-delay: true`:** параллельный перебор IPv4-адресов до первого отклика и замер задержки нод в `AUTO_BEST`/`FALLBACK` без учёта первого TLS-рукопожатия.
