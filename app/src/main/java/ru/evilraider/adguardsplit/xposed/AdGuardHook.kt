@@ -30,6 +30,7 @@ object AdGuardHook {
     private val initialized = AtomicBoolean(false)
     private val builderDisallowedMap =
         Collections.synchronizedMap(WeakHashMap<Any, MutableSet<String>>())
+    private val networkSwitchCoordinator = NetworkSwitchCoordinator()
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -278,6 +279,7 @@ object AdGuardHook {
                             val parsed = SplitConfig.fromJson(json)
                             val wasLogging = HookState.config.get().debugLogging
                             HookState.config.set(parsed)
+                            networkSwitchCoordinator.cancelPending()
                             AdGuardProxySwitcher.resetLastSwitched()
                             val explicitProxy = intent.getStringExtra(Constants.EXTRA_PROXY)
                             val appCtx = ctx.applicationContext ?: ctx
@@ -448,6 +450,7 @@ object AdGuardHook {
             else -> current
         }
         HookState.config.set(updated)
+        networkSwitchCoordinator.cancelPending()
         if (!proxyOverride.isNullOrEmpty()) {
             AdGuardProxySwitcher.switchProxyAsync(cl, proxyOverride)
         } else {
@@ -474,18 +477,23 @@ object AdGuardHook {
             ?: return
 
         fun refreshNetworkState() {
-            val detected = detectCurrentPhysicalNetwork(cm)
+            val detected = detectCurrentPhysicalNetwork(cm) ?: return
             val prev = HookState.detectedNetwork.getAndSet(detected)
             if (prev != detected) {
                 XposedBridge.log("[AdGuardSplitProxy] Network changed: $prev -> $detected")
                 HookLogger.logEvent("NET", "Physical network changed: $prev -> $detected")
-                maybeAutoSwitchProxy(cl, HookState.config.get(), detected)
+                networkSwitchCoordinator.scheduleSwitch(detected) { confirmed ->
+                    if (HookState.detectedNetwork.get() == confirmed) {
+                        maybeAutoSwitchProxy(cl, HookState.config.get(), confirmed)
+                    }
+                }
             }
         }
 
         // Initial detection
-        val initial = detectCurrentPhysicalNetwork(cm)
-        HookState.detectedNetwork.set(initial)
+        detectCurrentPhysicalNetwork(cm)?.let { initial ->
+            HookState.detectedNetwork.set(initial)
+        }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = refreshNetworkState()
@@ -523,41 +531,48 @@ object AdGuardHook {
     /**
      * Detects whether the phone is currently on Wi-Fi/Ethernet or Mobile data,
      * safely handling Android's TRANSPORT_VPN active network.
+     * Returns null when no physical internet network is currently visible so the caller
+     * preserves the last known network across brief link transitions.
      */
     @Suppress("DEPRECATION")
-    private fun detectCurrentPhysicalNetwork(cm: ConnectivityManager): NetworkKind {
+    private fun detectCurrentPhysicalNetwork(cm: ConnectivityManager): NetworkKind? {
         try {
             val active = cm.activeNetwork
             val activeCaps = if (active != null) cm.getNetworkCapabilities(active) else null
-            if (activeCaps != null) {
-                val hasWifiOrEth = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            val activeHasWifiOrEth = activeCaps != null && (
+                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                     activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                val hasCell = activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                if (hasWifiOrEth && !hasCell) return NetworkKind.WIFI
-                if (hasCell && !hasWifiOrEth) return NetworkKind.MOBILE
-                if (hasWifiOrEth) return NetworkKind.WIFI
-            }
+                )
+            val activeHasCellular = activeCaps != null &&
+                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
 
-            // Fallback: inspect non-VPN physical networks with internet capability
-            var hasWifiOrEthInternet = false
-            var hasCellularInternet = false
-            for (net in cm.allNetworks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                ) {
-                    hasWifiOrEthInternet = true
-                } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                    hasCellularInternet = true
+            var anyWifiOrEthInternet = false
+            var anyCellularInternet = false
+            if (!activeHasWifiOrEth && !activeHasCellular) {
+                // Fallback: inspect non-VPN physical networks with internet capability
+                for (net in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(net) ?: continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    ) {
+                        anyWifiOrEthInternet = true
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        anyCellularInternet = true
+                    }
                 }
             }
-            if (hasWifiOrEthInternet) return NetworkKind.WIFI
-            if (hasCellularInternet) return NetworkKind.MOBILE
+
+            return NetworkSwitchCoordinator.resolvePhysicalNetwork(
+                activeHasWifiOrEth = activeHasWifiOrEth,
+                activeHasCellular = activeHasCellular,
+                anyWifiOrEthInternet = anyWifiOrEthInternet,
+                anyCellularInternet = anyCellularInternet
+            )
         } catch (_: Throwable) {
+            return null
         }
-        return NetworkKind.MOBILE
     }
 
     private fun maybeAutoSwitchProxy(cl: ClassLoader, config: SplitConfig, network: NetworkKind) {
