@@ -27,6 +27,10 @@ class XposedInit : IXposedHookLoadPackage {
             Constants.ADGUARD_PACKAGE -> {
                 AdGuardHook.init(lpparam)
             }
+
+            Constants.FLCLASH_PACKAGE -> {
+                FlClashHook.init(lpparam)
+            }
         }
     }
 }

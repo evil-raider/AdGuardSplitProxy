@@ -177,6 +177,7 @@ object AdGuardHook {
                         if (patched) {
                             HookLogger.logEvent("PATCH", "ProxyServerListener patched (total=${HookState.patchedCheckerCount.get()})")
                         }
+                        FlClashWatchdogController.hookProxyServerListener(arg)
                     }
                 }
             }
@@ -303,10 +304,12 @@ object AdGuardHook {
                                     }
                                 }
                             }
+                            FlClashWatchdogController.onConfigChanged(parsed.flClashWatchdog)
                             XposedBridge.log(
                                 "[AdGuardSplitProxy] Config updated: enabled=${parsed.enabled}, " +
                                     "mode=${parsed.modeOverride}, wifiWhitelist=${parsed.wifiWhitelist.size}, " +
-                                    "mobileBlacklist=${parsed.mobileBlacklist.size}, debugLog=${parsed.debugLogging}"
+                                    "mobileBlacklist=${parsed.mobileBlacklist.size}, debugLog=${parsed.debugLogging}, " +
+                                    "flClashWatchdog=${parsed.flClashWatchdog}"
                             )
                             if (parsed.debugLogging) {
                                 HookLogger.logEvent(
@@ -315,7 +318,7 @@ object AdGuardHook {
                                         "net=${HookState.detectedNetwork.get()} wifiWhitelist=${parsed.wifiWhitelist.size} " +
                                         "mobileBlacklist=${parsed.mobileBlacklist.size} " +
                                         "sysUid(wifi=${parsed.systemUidWifiVpn},mob=${parsed.systemUidMobileVpn}) " +
-                                        "autoProxy=${parsed.autoSwitchProxy}"
+                                        "autoProxy=${parsed.autoSwitchProxy} flClashWatchdog=${parsed.flClashWatchdog}"
                                 )
                                 HookLogger.flushNow()
                             } else if (wasLogging) {
@@ -402,6 +405,16 @@ object AdGuardHook {
             }
         }
         registerExported(context, pkgReceiver, pkgFilter)
+
+        // Passive screen-unlock fallback for FlClash watchdog (zero-cost no-op when disabled)
+        val unlockFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
+        val unlockReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent?) {
+                if (intent?.action != Intent.ACTION_USER_PRESENT) return
+                FlClashWatchdogController.onUserPresent(ctx)
+            }
+        }
+        registerExported(context, unlockReceiver, unlockFilter)
     }
 
     private fun sendPongFromSnapshot(cl: ClassLoader, ctx: Context) {
@@ -540,6 +553,7 @@ object AdGuardHook {
                     XposedBridge.log("[AdGuardSplitProxy] Physical network confirmed: $prev -> $confirmed")
                     HookLogger.logEvent("NET", "Physical network confirmed: $prev -> $confirmed")
                     maybeAutoSwitchProxy(cl, HookState.config.get(), confirmed)
+                    FlClashWatchdogController.onNetworkConfirmed(HookState.appContextRef.get(), confirmed)
                 }
             }
         }

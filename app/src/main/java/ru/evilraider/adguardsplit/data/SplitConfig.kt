@@ -56,6 +56,7 @@ data class SplitConfig(
     val systemUidMobileVpn: Boolean = false,
     val debugLogging: Boolean = false,
     val redirectAdGuardProxyAppsScreen: Boolean = false,
+    val flClashWatchdog: Boolean = false,
     val initialized: Boolean = false
 ) {
     fun isProxiedOnWifi(packageName: String): Boolean = packageName in wifiWhitelist
@@ -103,6 +104,7 @@ data class SplitConfig(
         obj.put("systemUidMobileVpn", systemUidMobileVpn)
         obj.put("debugLogging", debugLogging)
         obj.put("redirectAdGuardProxyAppsScreen", redirectAdGuardProxyAppsScreen)
+        obj.put("flClashWatchdog", flClashWatchdog)
         obj.put("initialized", initialized)
         return obj.toString()
     }
@@ -150,6 +152,7 @@ data class SplitConfig(
             debugLogging = obj.optBoolean("debugLogging", false),
             redirectAdGuardProxyAppsScreen =
                 obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
+            flClashWatchdog = obj.optBoolean("flClashWatchdog", false),
             initialized = obj.optBoolean("initialized", false)
         )
 

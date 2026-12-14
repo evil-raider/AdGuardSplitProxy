@@ -3,6 +3,7 @@ package ru.evilraider.adguardsplit
 object Constants {
     const val ADGUARD_PACKAGE = "com.adguard.android"
     const val ADGUARD_DNS_PSEUDO_PACKAGE = "com.adguard.dns"
+    const val FLCLASH_PACKAGE = "com.follow.clash"
     const val MODULE_PACKAGE = "ru.evilraider.adguardsplit"
 
     const val PREFS_NAME = "split_proxy_prefs"
@@ -14,11 +15,18 @@ object Constants {
     const val PROVIDER_METHOD_APPEND_LOGS = "append_logs"
     const val TEST_PACKAGE_NAME = "com.example.testapp"
 
-    // Module -> AdGuard hook
+    // Module -> AdGuard / FlClash hooks
     const val ACTION_CONFIG_UPDATED = "ru.evilraider.adguardsplit.ACTION_CONFIG_UPDATED"
     const val ACTION_PING = "ru.evilraider.adguardsplit.ACTION_PING"
     const val ACTION_SET_ADGUARD_PROXY_STATE =
         "ru.evilraider.adguardsplit.ACTION_SET_ADGUARD_PROXY_STATE"
+
+    // AdGuard hook -> FlClash hook
+    const val ACTION_FLCLASH_RECOVER = "ru.evilraider.adguardsplit.ACTION_FLCLASH_RECOVER"
+    const val EXTRA_RECOVER_ACTION = "recover_action"
+    const val EXTRA_RECOVER_REASON = "recover_reason"
+    const val RECOVER_ACTION_START = "start"
+    const val RECOVER_ACTION_RESET_NETWORK = "reset_network"
 
     // AdGuard hook -> Module
     const val ACTION_PONG = "ru.evilraider.adguardsplit.ACTION_PONG"

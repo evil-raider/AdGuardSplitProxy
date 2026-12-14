@@ -2,5 +2,6 @@
 <resources>
     <string-array name="xposed_scope">
         <item>com.adguard.android</item>
+        <item>com.follow.clash</item>
     </string-array>
 </resources>

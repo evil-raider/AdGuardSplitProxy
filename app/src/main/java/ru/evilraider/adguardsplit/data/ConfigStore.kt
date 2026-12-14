@@ -107,14 +107,17 @@ object ConfigStore {
     }
 
     fun pushToAdGuard(context: Context, config: SplitConfig = load(context)) {
-        val intent = Intent(Constants.ACTION_CONFIG_UPDATED).apply {
-            setPackage(Constants.ADGUARD_PACKAGE)
-            putExtra(Constants.EXTRA_CONFIG_JSON, config.toJson(includeKnownPackages = false))
-        }
-        try {
-            context.applicationContext.sendBroadcast(intent)
-        } catch (_: Throwable) {
-            // AdGuard may not be installed or running yet
+        val json = config.toJson(includeKnownPackages = false)
+        for (targetPkg in arrayOf(Constants.ADGUARD_PACKAGE, Constants.FLCLASH_PACKAGE)) {
+            val intent = Intent(Constants.ACTION_CONFIG_UPDATED).apply {
+                setPackage(targetPkg)
+                putExtra(Constants.EXTRA_CONFIG_JSON, json)
+            }
+            try {
+                context.applicationContext.sendBroadcast(intent)
+            } catch (_: Throwable) {
+                // Target app may not be installed or running yet
+            }
         }
     }
 
