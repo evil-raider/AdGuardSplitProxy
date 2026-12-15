@@ -177,7 +177,6 @@ object AdGuardHook {
                         if (patched) {
                             HookLogger.logEvent("PATCH", "ProxyServerListener patched (total=${HookState.patchedCheckerCount.get()})")
                         }
-                        FlClashWatchdogController.hookProxyServerListener(arg)
                     }
                 }
             }
@@ -277,6 +276,7 @@ object AdGuardHook {
             addAction(Constants.ACTION_PING)
             addAction(Constants.ACTION_SET_MODE)
             addAction(Constants.ACTION_SET_ADGUARD_PROXY_STATE)
+            addAction(Constants.ACTION_FLCLASH_USER_STATE)
         }
 
         val controlReceiver = object : BroadcastReceiver() {
@@ -339,6 +339,11 @@ object AdGuardHook {
                         AdGuardProxySwitcher.setProxyEnabledAsync(cl, desired) { snapshot ->
                             sendPong(appCtx, snapshot)
                         }
+                    }
+
+                    Constants.ACTION_FLCLASH_USER_STATE -> {
+                        val stopped = intent.getBooleanExtra(Constants.EXTRA_USER_STOPPED, false)
+                        FlClashWatchdogController.onFlClashUserState(stopped)
                     }
 
                     Constants.ACTION_PING -> {
@@ -523,7 +528,12 @@ object AdGuardHook {
         }
 
         fun refreshNetworkState() {
-            val detected = detectCurrentPhysicalNetwork(cm) ?: return
+            val detected = detectCurrentPhysicalNetwork(cm)
+            if (detected == null) {
+                HookState.hasPhysicalNetwork.set(false)
+                return
+            }
+            val wasOffline = !HookState.hasPhysicalNetwork.getAndSet(true)
             latestObserved.set(detected)
 
             // First real physical network after cold start with no network: commit & switch immediately
@@ -532,6 +542,7 @@ object AdGuardHook {
                 XposedBridge.log("[AdGuardSplitProxy] Initial physical network resolved: $detected")
                 HookLogger.logEvent("NET", "Initial physical network resolved: $detected")
                 maybeAutoSwitchProxy(cl, HookState.config.get(), detected)
+                FlClashWatchdogController.onNetworkConfirmed(HookState.appContextRef.get(), detected)
                 return
             }
 
@@ -541,6 +552,9 @@ object AdGuardHook {
                 networkSwitchCoordinator.cancelPending()
                 if (HookState.lastProxySwitchError.get().isNotEmpty()) {
                     maybeAutoSwitchProxy(cl, HookState.config.get(), committed)
+                }
+                if (wasOffline) {
+                    FlClashWatchdogController.onNetworkConfirmed(HookState.appContextRef.get(), detected)
                 }
                 return
             }
@@ -560,6 +574,7 @@ object AdGuardHook {
 
         // Initial detection
         val initial = detectCurrentPhysicalNetwork(cm)
+        HookState.hasPhysicalNetwork.set(initial != null)
         if (initial != null) {
             HookState.detectedNetwork.set(initial)
             latestObserved.set(initial)

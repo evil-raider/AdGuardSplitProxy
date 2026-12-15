@@ -21,12 +21,13 @@ object Constants {
     const val ACTION_SET_ADGUARD_PROXY_STATE =
         "ru.evilraider.adguardsplit.ACTION_SET_ADGUARD_PROXY_STATE"
 
-    // AdGuard hook -> FlClash hook
+    // AdGuard hook <-> FlClash hook
     const val ACTION_FLCLASH_RECOVER = "ru.evilraider.adguardsplit.ACTION_FLCLASH_RECOVER"
+    const val ACTION_FLCLASH_USER_STATE = "ru.evilraider.adguardsplit.ACTION_FLCLASH_USER_STATE"
     const val EXTRA_RECOVER_ACTION = "recover_action"
     const val EXTRA_RECOVER_REASON = "recover_reason"
+    const val EXTRA_USER_STOPPED = "user_stopped"
     const val RECOVER_ACTION_START = "start"
-    const val RECOVER_ACTION_RESET_NETWORK = "reset_network"
 
     // AdGuard hook -> Module
     const val ACTION_PONG = "ru.evilraider.adguardsplit.ACTION_PONG"

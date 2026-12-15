@@ -2,119 +2,50 @@ package ru.evilraider.adguardsplit.xposed
 
 import android.content.Context
 import android.content.Intent
-import de.robv.android.xposed.XC_MethodHook
+import android.os.SystemClock
 import de.robv.android.xposed.XposedBridge
 import ru.evilraider.adguardsplit.Constants
 import ru.evilraider.adguardsplit.data.NetworkKind
-import java.lang.reflect.Field
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * AdGuard-side event-driven FlClash watchdog (zero timers/polling).
+ * AdGuard-side event-driven FlClash watchdog (zero timers/polling, zero traffic hooks).
  *
- * Listens exclusively to passive system & AdGuard events:
- * 1. ProxyServerListener.onRequestProcessed(RequestProcessedEvent) — detects FAILED outbound proxy traffic
- *    even when the screen is off (FCM/messenger keep-alive packets).
- * 2. Confirmed physical network transitions (Wi-Fi <-> Mobile).
- * 3. ACTION_USER_PRESENT (screen unlock) — starts FlClash only if its local proxy port is closed.
+ * Listens exclusively to passive system & lifecycle events:
+ * 1. Physical network confirmation / return from offline (NetworkCallback).
+ * 2. Screen unlock (ACTION_USER_PRESENT).
  *
- * Completely idle (single volatile boolean check) when SplitConfig.flClashWatchdog == false.
+ * Never inspects or interrupts live connections: only probes local split proxy ports
+ * (7891/7892) when physical connectivity exists and FlClash was not manually stopped,
+ * and only sends `start` if both split ports are closed.
+ *
+ * Completely idle when SplitConfig.flClashWatchdog == false.
  */
 object FlClashWatchdogController {
 
     private const val PORT_WIFI = 7891
     private const val PORT_MOBILE = 7892
-    private const val PORT_DEFAULT_MIXED = 7890
     private const val PROBE_TIMEOUT_MS = 250
 
     private val policy = FlClashWatchdogPolicy()
-    private val hookedListenerClasses = ConcurrentHashMap.newKeySet<Class<*>>()
     private val probeInFlight = AtomicBoolean(false)
-
-    @Volatile
-    private var eventFieldsInitialized = false
-    @Volatile
-    private var outboundProxyUsedField: Field? = null
-    @Volatile
-    private var mainRequestStatusField: Field? = null
+    private val userStopped = AtomicBoolean(false)
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SplitProxyFlClashWatchdog").apply { isDaemon = true }
-    }
-
-    fun hookProxyServerListener(listener: Any) {
-        val cls = listener.javaClass
-        if (!hookedListenerClasses.add(cls)) return
-
-        try {
-            val targetMethod = cls.declaredMethods.firstOrNull { m ->
-                m.name == "onRequestProcessed" && m.parameterTypes.size == 1
-            } ?: cls.methods.firstOrNull { m ->
-                m.name == "onRequestProcessed" && m.parameterTypes.size == 1
-            }
-
-            if (targetMethod == null) {
-                XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog: onRequestProcessed not found on ${cls.name}")
-                return
-            }
-
-            XposedBridge.hookMethod(targetMethod, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val cfg = HookState.config.get()
-                    if (!cfg.flClashWatchdog || !cfg.enabled) return
-                    val event = param.args?.firstOrNull() ?: return
-                    handleRequestProcessed(event)
-                }
-            })
-            XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog: hooked ${cls.name}.onRequestProcessed")
-        } catch (t: Throwable) {
-            XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog hook error on ${cls.name}: ${t.message}")
-        }
-    }
-
-    private fun handleRequestProcessed(event: Any) {
-        ensureEventFields(event.javaClass)
-        val proxyUsedField = outboundProxyUsedField ?: return
-        val statusField = mainRequestStatusField ?: return
-
-        val outboundProxyUsed = try {
-            proxyUsedField.getBoolean(event)
-        } catch (_: Throwable) {
-            return
-        }
-        if (!outboundProxyUsed) return
-
-        val statusName = try {
-            (statusField.get(event) as? Enum<*>)?.name
-        } catch (_: Throwable) {
-            return
-        } ?: return
-
-        when (statusName) {
-            "FAILED" -> {
-                val now = System.currentTimeMillis()
-                if (policy.shouldProbeOnFailure(enabled = true, nowMs = now)) {
-                    val ctx = HookState.appContextRef.get() ?: return
-                    scheduleProbe(ctx, FlClashWatchdogPolicy.Trigger.PROXY_FAILED, "proxy_failed")
-                }
-            }
-
-            "ALLOWED", "MODIFIED_CONTENT", "MODIFIED_META" -> {
-                policy.onProxySuccess()
-            }
-        }
     }
 
     fun onNetworkConfirmed(context: Context?, network: NetworkKind) {
         val cfg = HookState.config.get()
         if (!cfg.flClashWatchdog || !cfg.enabled) return
         val ctx = context ?: HookState.appContextRef.get() ?: return
-        val now = System.currentTimeMillis()
-        if (!policy.shouldProbeOnEvent(enabled = true, nowMs = now)) return
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val hasNet = HookState.hasPhysicalNetwork.get()
+        val stopped = userStopped.get()
+        if (!policy.shouldProbeOnEvent(cfg.flClashWatchdog, hasNet, stopped, elapsedNow)) return
         scheduleProbe(
             ctx,
             FlClashWatchdogPolicy.Trigger.NETWORK_CHANGED,
@@ -126,9 +57,19 @@ object FlClashWatchdogController {
         val cfg = HookState.config.get()
         if (!cfg.flClashWatchdog || !cfg.enabled) return
         val ctx = context ?: HookState.appContextRef.get() ?: return
-        val now = System.currentTimeMillis()
-        if (!policy.shouldProbeOnEvent(enabled = true, nowMs = now)) return
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val hasNet = HookState.hasPhysicalNetwork.get()
+        val stopped = userStopped.get()
+        if (!policy.shouldProbeOnEvent(cfg.flClashWatchdog, hasNet, stopped, elapsedNow)) return
         scheduleProbe(ctx, FlClashWatchdogPolicy.Trigger.USER_PRESENT, "user_present")
+    }
+
+    fun onFlClashUserState(stopped: Boolean) {
+        val prev = userStopped.getAndSet(stopped)
+        if (prev != stopped) {
+            XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog: synced userStopped=$stopped")
+            HookLogger.logEvent("WATCHDOG", "FlClash userStopped=$stopped")
+        }
     }
 
     fun onConfigChanged(enabled: Boolean) {
@@ -147,30 +88,34 @@ object FlClashWatchdogController {
         executor.execute {
             try {
                 val cfg = HookState.config.get()
-                if (!cfg.flClashWatchdog || !cfg.enabled) return@execute
+                val hasNet = HookState.hasPhysicalNetwork.get()
+                val stopped = userStopped.get()
+                if (!cfg.flClashWatchdog || !cfg.enabled || !hasNet || stopped) {
+                    return@execute
+                }
 
-                val portOpen = isAnyLocalProxyPortOpen(HookState.detectedNetwork.get())
-                val now = System.currentTimeMillis()
+                val portOpen = isSplitProxyPortOpen(HookState.detectedNetwork.get())
+                val elapsedNow = SystemClock.elapsedRealtime()
                 val action = policy.decideAction(
                     enabled = cfg.flClashWatchdog,
+                    hasPhysicalNetwork = hasNet,
+                    userStopped = stopped,
                     trigger = trigger,
                     localPortOpen = portOpen,
-                    nowMs = now
+                    elapsedNowMs = elapsedNow
                 )
 
-                val wireAction = when (action) {
-                    FlClashWatchdogPolicy.RecoveryAction.NONE -> return@execute
-                    FlClashWatchdogPolicy.RecoveryAction.START -> Constants.RECOVER_ACTION_START
-                    FlClashWatchdogPolicy.RecoveryAction.RESET_NETWORK -> Constants.RECOVER_ACTION_RESET_NETWORK
+                if (action != FlClashWatchdogPolicy.RecoveryAction.START) {
+                    return@execute
                 }
 
                 val intent = Intent(Constants.ACTION_FLCLASH_RECOVER).apply {
                     setPackage(Constants.FLCLASH_PACKAGE)
-                    putExtra(Constants.EXTRA_RECOVER_ACTION, wireAction)
+                    putExtra(Constants.EXTRA_RECOVER_ACTION, Constants.RECOVER_ACTION_START)
                     putExtra(Constants.EXTRA_RECOVER_REASON, reason)
                 }
                 appCtx.sendBroadcast(intent)
-                val msg = "trigger=$reason portOpen=$portOpen -> action=$wireAction"
+                val msg = "trigger=$reason portOpen=false -> action=${Constants.RECOVER_ACTION_START}"
                 XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog: $msg")
                 HookLogger.logEvent("WATCHDOG", msg)
             } catch (t: Throwable) {
@@ -181,10 +126,10 @@ object FlClashWatchdogController {
         }
     }
 
-    private fun isAnyLocalProxyPortOpen(network: NetworkKind): Boolean {
+    private fun isSplitProxyPortOpen(network: NetworkKind): Boolean {
         val ports = when (network) {
-            NetworkKind.WIFI -> intArrayOf(PORT_WIFI, PORT_MOBILE, PORT_DEFAULT_MIXED)
-            NetworkKind.MOBILE -> intArrayOf(PORT_MOBILE, PORT_WIFI, PORT_DEFAULT_MIXED)
+            NetworkKind.WIFI -> intArrayOf(PORT_WIFI, PORT_MOBILE)
+            NetworkKind.MOBILE -> intArrayOf(PORT_MOBILE, PORT_WIFI)
         }
         for (port in ports) {
             if (isTcpPortOpen(port)) return true
@@ -201,29 +146,5 @@ object FlClashWatchdogController {
         } catch (_: Throwable) {
             false
         }
-    }
-
-    private fun ensureEventFields(cls: Class<*>) {
-        if (eventFieldsInitialized) return
-        try {
-            outboundProxyUsedField = findField(cls, "outboundProxyUsed")
-            mainRequestStatusField = findField(cls, "mainRequestStatus")
-        } catch (t: Throwable) {
-            XposedBridge.log("[AdGuardSplitProxy] FlClashWatchdog: RequestProcessedEvent fields error: ${t.message}")
-        } finally {
-            eventFieldsInitialized = true
-        }
-    }
-
-    private fun findField(cls: Class<*>, name: String): Field? {
-        var cur: Class<*>? = cls
-        while (cur != null && cur != Any::class.java) {
-            try {
-                return cur.getDeclaredField(name).apply { isAccessible = true }
-            } catch (_: NoSuchFieldException) {
-                cur = cur.superclass
-            }
-        }
-        return null
     }
 }

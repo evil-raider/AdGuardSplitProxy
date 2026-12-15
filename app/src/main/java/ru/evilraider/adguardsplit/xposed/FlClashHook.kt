@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedBridge
@@ -23,10 +26,11 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * LSPosed hook loaded inside com.follow.clash (FlClash).
  *
- * Purely event-driven (zero timers/polling):
- * - Tracks explicit user stops (handleStopAction) so it never fights manual Stop.
- * - Auto-restarts FlClash if the background service dies unexpectedly (handleServiceLost / handleServiceDisconnected).
- * - Responds to ACTION_FLCLASH_RECOVER from AdGuardHook (start or Core.resetNetwork()).
+ * Purely event-driven and start-only (zero timers/polling, zero connection resets):
+ * - Tracks UI & action manual stops (`requestStop`, `handleStopAction`, `handleVpnRevokeAction`)
+ *   and syncs that state to AdGuardHook so it does not wake FlClash when stopped intentionally.
+ * - Restarts FlClash if its background service drops unexpectedly (`handleServiceLost` / `handleServiceDisconnected`).
+ * - Responds to explicit `RECOVER_ACTION_START` broadcasts from AdGuardHook on the Main Looper.
  * - Completely dormant when SplitConfig.flClashWatchdog == false.
  */
 object FlClashHook {
@@ -36,9 +40,14 @@ object FlClashHook {
     private val config = AtomicReference(SplitConfig())
     private val userStopped = AtomicBoolean(false)
     private val receiverRegistered = AtomicBoolean(false)
-    private val lastInternalRecoveryMs = AtomicLong(0L)
+    private val hasInternalRecovered = AtomicBoolean(false)
+    private val lastInternalRecoveryElapsedMs = AtomicLong(0L)
     private val appContextRef = AtomicReference<Context?>(null)
 
+    @Volatile
+    private var configUpdatedByBroadcast = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SplitProxyFlClashHook").apply { isDaemon = true }
     }
@@ -47,7 +56,10 @@ object FlClashHook {
         val cl = lpparam.classLoader
         XposedBridge.log("[AdGuardSplitProxy] Hooking FlClash (${lpparam.packageName})")
 
-        loadInitialConfig(null)
+        // Preload XSharedPreferences asynchronously (no ContentProvider IPC until Application context exists)
+        executor.execute {
+            loadInitialConfig(null)
+        }
         hookApplication(cl)
         hookServiceLifecycle(cl)
     }
@@ -65,8 +77,11 @@ object FlClashHook {
                         val app = param.thisObject as? Context ?: return
                         val appCtx = app.applicationContext ?: app
                         appContextRef.compareAndSet(null, appCtx)
-                        loadInitialConfig(appCtx)
                         registerReceivers(appCtx, cl)
+                        // Perform ContentProvider IPC off the main thread so cold startup never stutters
+                        executor.execute {
+                            loadInitialConfig(appCtx)
+                        }
                     }
                 }
             )
@@ -77,26 +92,40 @@ object FlClashHook {
     }
 
     private fun hookServiceLifecycle(cl: ClassLoader) {
-        // Track manual stop/start and unexpected service loss on ServiceStateMachine / ServiceState
+        val markStartedCallback = object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val prev = userStopped.getAndSet(false)
+                if (prev) {
+                    notifyUserStateToAdGuard(stopped = false)
+                }
+            }
+        }
+
+        val markStoppedCallback = object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val prev = userStopped.getAndSet(true)
+                if (!prev) {
+                    notifyUserStateToAdGuard(stopped = true)
+                }
+            }
+        }
+
         for (className in arrayOf(
-            "com.follow.clash.ServiceStateMachine",
-            "com.follow.clash.ServiceState"
+            "com.follow.clash.ServiceState",
+            "com.follow.clash.ServiceStateMachine"
         )) {
             val cls = XposedHelpers.findClassIfExists(className, cl) ?: continue
 
-            hookAllByName(cls, "handleStartAction", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    userStopped.set(false)
-                }
-            })
+            // UI start/stop calls requestStart() / requestStop(); tiles & receivers call handle*Action()
+            hookAllByName(cls, "requestStart", markStartedCallback)
+            hookAllByName(cls, "handleStartAction", markStartedCallback)
 
-            hookAllByName(cls, "handleStopAction", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    userStopped.set(true)
-                }
-            })
+            hookAllByName(cls, "requestStop", markStoppedCallback)
+            hookAllByName(cls, "handleStopAction", markStoppedCallback)
+            hookAllByName(cls, "handleVpnRevokeAction", markStoppedCallback)
 
-            hookAllByName(cls, "handleServiceLost", object : XC_MethodHook() {
+            // Kotlin `internal suspend fun handleServiceLost` may be mangled (`handleServiceLost$...`)
+            hookByPrefix(cls, "handleServiceLost", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!config.get().flClashWatchdog) return
                     if (userStopped.get()) return
@@ -107,7 +136,7 @@ object FlClashHook {
 
         val controllerCls = XposedHelpers.findClassIfExists("com.follow.clash.ServiceController", cl)
         if (controllerCls != null) {
-            hookAllByName(controllerCls, "handleServiceDisconnected", object : XC_MethodHook() {
+            hookByPrefix(controllerCls, "handleServiceDisconnected", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!config.get().flClashWatchdog) return
                     if (userStopped.get()) return
@@ -128,6 +157,22 @@ object FlClashHook {
         }
     }
 
+    private fun hookByPrefix(cls: Class<*>, prefix: String, callback: XC_MethodHook) {
+        try {
+            val methods = cls.declaredMethods.filter { m ->
+                m.name == prefix || m.name.startsWith("$prefix$")
+            }
+            for (m in methods) {
+                XposedBridge.hookMethod(m, callback)
+            }
+            if (methods.isNotEmpty()) {
+                XposedBridge.log("[AdGuardSplitProxy] FlClashHook: hooked ${cls.simpleName}.${methods.joinToString(",") { it.name }}")
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: hookByPrefix ${cls.simpleName}.$prefix failed: ${t.message}")
+        }
+    }
+
     private fun registerReceivers(context: Context, cl: ClassLoader) {
         if (!receiverRegistered.compareAndSet(false, true)) return
 
@@ -142,6 +187,7 @@ object FlClashHook {
                         val json = intent.getStringExtra(Constants.EXTRA_CONFIG_JSON)
                         if (!json.isNullOrBlank()) {
                             val parsed = SplitConfig.fromJson(json)
+                            configUpdatedByBroadcast = true
                             config.set(parsed)
                             XposedBridge.log(
                                 "[AdGuardSplitProxy] FlClashHook: config updated (flClashWatchdog=${parsed.flClashWatchdog})"
@@ -152,10 +198,13 @@ object FlClashHook {
                     Constants.ACTION_FLCLASH_RECOVER -> {
                         if (!config.get().flClashWatchdog) return
                         val action = intent.getStringExtra(Constants.EXTRA_RECOVER_ACTION)
-                            ?: Constants.RECOVER_ACTION_RESET_NETWORK
+                        if (action != Constants.RECOVER_ACTION_START) {
+                            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ignoring invalid recover action=$action")
+                            return
+                        }
                         val reason = intent.getStringExtra(Constants.EXTRA_RECOVER_REASON) ?: "unknown"
                         executor.execute {
-                            handleRecoverCommand(cl, action, reason)
+                            handleStartRecoverCommand(cl, reason)
                         }
                     }
                 }
@@ -176,11 +225,28 @@ object FlClashHook {
         }
     }
 
+    private fun notifyUserStateToAdGuard(stopped: Boolean) {
+        val ctx = appContextRef.get() ?: return
+        val intent = Intent(Constants.ACTION_FLCLASH_USER_STATE).apply {
+            setPackage(Constants.ADGUARD_PACKAGE)
+            putExtra(Constants.EXTRA_USER_STOPPED, stopped)
+        }
+        try {
+            ctx.sendBroadcast(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun scheduleInternalRestart(cl: ClassLoader, reason: String) {
-        val now = System.currentTimeMillis()
-        val prev = lastInternalRecoveryMs.get()
-        if (now - prev < INTERNAL_RECOVERY_COOLDOWN_MS) return
-        if (!lastInternalRecoveryMs.compareAndSet(prev, now)) return
+        val elapsedNow = SystemClock.elapsedRealtime()
+        synchronized(lastInternalRecoveryElapsedMs) {
+            val prev = lastInternalRecoveryElapsedMs.get()
+            if (hasInternalRecovered.get() && (elapsedNow - prev) < INTERNAL_RECOVERY_COOLDOWN_MS) {
+                return
+            }
+            hasInternalRecovered.set(true)
+            lastInternalRecoveryElapsedMs.set(elapsedNow)
+        }
 
         executor.execute {
             if (!config.get().flClashWatchdog || userStopped.get()) return@execute
@@ -189,84 +255,87 @@ object FlClashHook {
         }
     }
 
-    private fun handleRecoverCommand(cl: ClassLoader, action: String, reason: String) {
+    private fun handleStartRecoverCommand(cl: ClassLoader, reason: String) {
         if (!config.get().flClashWatchdog) return
         if (userStopped.get()) {
-            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: skipping $action ($reason) — user manually stopped FlClash")
+            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: skipping start ($reason) — user manually stopped FlClash")
+            notifyUserStateToAdGuard(stopped = true)
             return
         }
 
-        XposedBridge.log("[AdGuardSplitProxy] FlClashHook: executing $action (reason=$reason)")
-        when (action) {
-            Constants.RECOVER_ACTION_START -> {
-                invokeStartAction(cl)
-            }
-
-            Constants.RECOVER_ACTION_RESET_NETWORK -> {
-                val resetOk = invokeCoreResetNetwork(cl)
-                if (!resetOk) {
-                    invokeStartAction(cl)
-                }
-            }
-        }
+        XposedBridge.log("[AdGuardSplitProxy] FlClashHook: executing start (reason=$reason)")
+        invokeStartAction(cl)
     }
 
-    private fun invokeCoreResetNetwork(cl: ClassLoader): Boolean {
-        return try {
-            val coreClass = XposedHelpers.findClassIfExists("com.follow.clash.core.Core", cl)
-                ?: return false
-            val instance = getKotlinObjectInstance(coreClass) ?: return false
-            val method = coreClass.methods.firstOrNull {
-                it.name == "resetNetwork" && it.parameterTypes.isEmpty()
-            } ?: return false
-            method.invoke(instance)
-            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: Core.resetNetwork() invoked")
-            true
-        } catch (t: Throwable) {
-            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: Core.resetNetwork() failed: ${t.message}")
-            false
-        }
-    }
-
-    private fun invokeStartAction(cl: ClassLoader): Boolean {
-        for (className in arrayOf(
-            "com.follow.clash.ServiceState",
-            "com.follow.clash.ServiceStateMachine"
-        )) {
+    private fun invokeStartAction(cl: ClassLoader) {
+        mainHandler.post {
+            if (!config.get().flClashWatchdog || userStopped.get()) return@post
             try {
-                val cls = XposedHelpers.findClassIfExists(className, cl) ?: continue
-                val instance = getKotlinObjectInstance(cls) ?: continue
+                val serviceStateCls =
+                    XposedHelpers.findClassIfExists("com.follow.clash.ServiceState", cl)
+                val serviceStateInstance = serviceStateCls?.let { getKotlinObjectInstance(it) }
 
-                // 1) Try non-suspend 0-arg handleStartAction() if present
-                val zeroArg = cls.methods.firstOrNull {
-                    it.name == "handleStartAction" && it.parameterTypes.isEmpty()
-                }
-                if (zeroArg != null) {
-                    zeroArg.invoke(instance)
-                    XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ${cls.simpleName}.handleStartAction() invoked")
-                    return true
-                }
-
-                // 2) Try suspend handleStartAction(Continuation) using target ClassLoader's Continuation
-                val contClass = XposedHelpers.findClassIfExists("kotlin.coroutines.Continuation", cl)
-                if (contClass != null) {
-                    val suspendMethod = cls.methods.firstOrNull {
-                        it.name == "handleStartAction" &&
-                            it.parameterTypes.size == 1 &&
-                            contClass.isAssignableFrom(it.parameterTypes[0])
+                // If FlClash got stuck with isRunRequested == true while the service/port died,
+                // handleStartAction() returns early; requestStart() creates a fresh RunRequest.
+                val runRequested = if (serviceStateCls != null && serviceStateInstance != null) {
+                    try {
+                        val getter = serviceStateCls.methods.firstOrNull {
+                            it.name == "isRunRequested" || it.name == "getIsRunRequested"
+                        }
+                        getter?.invoke(serviceStateInstance) as? Boolean ?: false
+                    } catch (_: Throwable) {
+                        false
                     }
-                    if (suspendMethod != null) {
-                        val dummyCont = createTargetContinuation(cl, contClass) ?: continue
-                        suspendMethod.invoke(instance, dummyCont)
-                        XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ${cls.simpleName}.handleStartAction(Cont) invoked")
-                        return true
+                } else {
+                    false
+                }
+
+                if (runRequested && serviceStateCls != null && serviceStateInstance != null) {
+                    val reqStart = serviceStateCls.methods.firstOrNull {
+                        it.name == "requestStart" && it.parameterTypes.isEmpty()
+                    }
+                    if (reqStart != null) {
+                        reqStart.invoke(serviceStateInstance)
+                        XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ServiceState.requestStart() invoked (isRunRequested was true)")
+                        return@post
+                    }
+                }
+
+                for (className in arrayOf(
+                    "com.follow.clash.ServiceState",
+                    "com.follow.clash.ServiceStateMachine"
+                )) {
+                    val cls = XposedHelpers.findClassIfExists(className, cl) ?: continue
+                    val instance = getKotlinObjectInstance(cls) ?: continue
+
+                    val zeroArg = cls.methods.firstOrNull {
+                        it.name == "handleStartAction" && it.parameterTypes.isEmpty()
+                    }
+                    if (zeroArg != null) {
+                        zeroArg.invoke(instance)
+                        XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ${cls.simpleName}.handleStartAction() invoked")
+                        return@post
+                    }
+
+                    val contClass = XposedHelpers.findClassIfExists("kotlin.coroutines.Continuation", cl)
+                    if (contClass != null) {
+                        val suspendMethod = cls.methods.firstOrNull {
+                            it.name == "handleStartAction" &&
+                                it.parameterTypes.size == 1 &&
+                                contClass.isAssignableFrom(it.parameterTypes[0])
+                        }
+                        if (suspendMethod != null) {
+                            val dummyCont = createTargetContinuation(cl, contClass) ?: continue
+                            suspendMethod.invoke(instance, dummyCont)
+                            XposedBridge.log("[AdGuardSplitProxy] FlClashHook: ${cls.simpleName}.handleStartAction(Cont) invoked")
+                            return@post
+                        }
                     }
                 }
             } catch (t: Throwable) {
-                XposedBridge.log("[AdGuardSplitProxy] FlClashHook: $className.handleStartAction failed: ${t.message}")
+                XposedBridge.log("[AdGuardSplitProxy] FlClashHook: invokeStartAction failed: ${t.message}")
             }
         }
-        return false
     }
 
     private fun getKotlinObjectInstance(cls: Class<*>): Any? {
@@ -311,7 +380,9 @@ object FlClashHook {
                 )
                 val json = bundle?.getString(Constants.EXTRA_CONFIG_JSON)
                 if (!json.isNullOrBlank()) {
-                    config.set(SplitConfig.fromJson(json))
+                    if (!configUpdatedByBroadcast) {
+                        config.set(SplitConfig.fromJson(json))
+                    }
                     return
                 }
             } catch (_: Throwable) {
@@ -323,7 +394,7 @@ object FlClashHook {
             prefs.makeWorldReadable()
             prefs.reload()
             val json = prefs.getString(Constants.KEY_CONFIG_JSON, null)
-            if (!json.isNullOrBlank()) {
+            if (!json.isNullOrBlank() && !configUpdatedByBroadcast) {
                 config.set(SplitConfig.fromJson(json))
             }
         } catch (_: Throwable) {

@@ -377,7 +377,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
                     android:alpha="0.78"
-                    android:text="Поднимает или переподключает FlClash только по событиям (обрыв прокси в AdGuard, смена сети, падение сервиса FlClash, разблокировка). Не держит фоновых таймеров и не мешает ручной остановке. Требует отметить FlClash (com.follow.clash) в LSPosed."
+                    android:text="Перезапускает FlClash только при падении его сервиса или закрытии портов 7891/7892 после выхода из оффлайна / смены сети / разблокировки. Не отслеживает трафик, не рвёт живые соединения, не держит таймеров и учитывает ручную остановку. Требует отметить FlClash (com.follow.clash) в LSPosed."
                     android:textSize="12sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

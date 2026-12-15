@@ -8,6 +8,7 @@ import ru.evilraider.adguardsplit.Constants
 import ru.evilraider.adguardsplit.data.NetworkKind
 import ru.evilraider.adguardsplit.data.SplitConfig
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -18,6 +19,7 @@ object HookState {
 
     val config = AtomicReference(SplitConfig())
     val detectedNetwork = AtomicReference(NetworkKind.MOBILE)
+    val hasPhysicalNetwork = AtomicBoolean(true)
     val patchedCheckerCount = AtomicInteger(0)
     val lastProxySwitch = AtomicReference("")
     val lastProxySwitchError = AtomicReference("")
