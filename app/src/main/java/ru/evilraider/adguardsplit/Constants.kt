@@ -74,4 +74,16 @@ object Constants {
         ADGUARD_DNS_PSEUDO_PACKAGE,
         MODULE_PACKAGE
     )
+
+    /**
+     * IMS / VoWiFi / ePDG / IWLAN services that must always bypass outbound proxy
+     * (forced direct on both Wi-Fi and Mobile, even under WIFI_ALL_VPN).
+     */
+    val ALWAYS_DIRECT_VOWIFI_PACKAGES = setOf(
+        "com.android.phone",
+        "org.codeaurora.ims",
+        "vendor.qti.iwlan",
+        "com.qualcomm.qti.cne",
+        "com.qti.phone"
+    )
 }

@@ -254,7 +254,10 @@ class AppsFragment : Fragment() {
                     pm.getInstalledApplications(0)
                 }
                 infos.asSequence()
-                    .filter { it.packageName !in Constants.PROTECTED_DIRECT_PACKAGES }
+                    .filter {
+                        it.packageName !in Constants.PROTECTED_DIRECT_PACKAGES &&
+                            it.packageName !in Constants.ALWAYS_DIRECT_VOWIFI_PACKAGES
+                    }
                     .map { info ->
                         val isSys = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                             (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0

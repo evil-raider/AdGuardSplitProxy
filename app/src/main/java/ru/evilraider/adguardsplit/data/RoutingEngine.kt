@@ -64,6 +64,13 @@ object RoutingEngine {
             }
         }
 
+        // Always bypass outbound proxy for VoWiFi / IMS / ePDG / IWLAN services
+        for (pkg in packages) {
+            if (pkg in Constants.ALWAYS_DIRECT_VOWIFI_PACKAGES) {
+                return false
+            }
+        }
+
         return when (detectedNetwork) {
             NetworkKind.WIFI -> when (config.modeOverride) {
                 ModeOverride.WIFI_ALL_VPN -> true

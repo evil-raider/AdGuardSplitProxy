@@ -91,6 +91,25 @@ class RoutingEngineTest {
     }
 
     @Test
+    fun voWifiAndImsPackagesAlwaysBypassProxy() {
+        val cfg = SplitConfig(
+            enabled = true,
+            modeOverride = ModeOverride.WIFI_ALL_VPN,
+            wifiWhitelist = Constants.ALWAYS_DIRECT_VOWIFI_PACKAGES,
+            mobileBlacklist = emptySet()
+        )
+        for (pkg in Constants.ALWAYS_DIRECT_VOWIFI_PACKAGES) {
+            assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.WIFI, 10116, arrayOf(pkg)))
+            assertEquals(false, RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 10116, arrayOf(pkg)))
+        }
+        assertEquals(
+            false,
+            RoutingEngine.shouldProxy(cfg, NetworkKind.MOBILE, 1001, arrayOf("com.android.ons", "com.android.phone"))
+        )
+        assertNull(RoutingEngine.shouldProxy(cfg.copy(enabled = false), NetworkKind.MOBILE, 10116, arrayOf("com.qualcomm.qti.cne")))
+    }
+
+    @Test
     fun systemUidRoutingBehavesAsConfigured() {
         val defaultDirect = SplitConfig(systemUidWifiVpn = false, systemUidMobileVpn = false)
         assertEquals(false, RoutingEngine.shouldProxy(defaultDirect, NetworkKind.WIFI, 0, emptyArray()))
