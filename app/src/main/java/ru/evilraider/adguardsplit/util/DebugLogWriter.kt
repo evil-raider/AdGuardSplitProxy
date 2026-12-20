@@ -77,6 +77,13 @@ object DebugLogWriter {
         }?.maxByOrNull { it.lastModified() }
     }
 
+    fun getAllLogFiles(context: Context): List<File> = synchronized(lock) {
+        val dir = getLogsDir(context)
+        dir.listFiles { f ->
+            f.isFile && f.name.startsWith(FILE_PREFIX) && f.name.endsWith(FILE_SUFFIX) && f.length() > 0L
+        }?.sortedBy { it.name } ?: emptyList()
+    }
+
     fun getStats(context: Context): Pair<Int, Long> = synchronized(lock) {
         val dir = getLogsDir(context)
         val files = dir.listFiles { f ->

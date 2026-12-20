@@ -26,7 +26,9 @@ import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.SplitConfig
 import ru.evilraider.adguardsplit.databinding.FragmentSettingsBinding
 import ru.evilraider.adguardsplit.util.DebugLogWriter
+import ru.evilraider.adguardsplit.util.LogExporter
 import ru.evilraider.adguardsplit.util.NewAppNotifier
+import kotlin.concurrent.thread
 
 class SettingsFragment : Fragment() {
 
@@ -169,8 +171,16 @@ class SettingsFragment : Fragment() {
             updateDebugLogInfo()
         }
 
+        binding.btnShareAllLogs.setOnClickListener {
+            shareLogs(LogExporter.ExportMode.ALL)
+        }
+
         binding.btnShareLog.setOnClickListener {
-            shareLatestLog()
+            shareLogs(LogExporter.ExportMode.SPLIT)
+        }
+
+        binding.btnShareMihomoLog.setOnClickListener {
+            shareLogs(LogExporter.ExportMode.MIHOMO)
         }
 
         binding.btnClearLogs.setOnClickListener {
@@ -333,25 +343,57 @@ class SettingsFragment : Fragment() {
         pingTimeoutRunnable = null
     }
 
-    private fun shareLatestLog() {
-        val ctx = requireContext()
-        val file = DebugLogWriter.getLatestLogFile(ctx)
-        if (file == null || !file.exists() || file.length() == 0L) {
-            Toast.makeText(ctx, "Файлы логов пока пустые", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val uri = FileProvider.getUriForFile(ctx, Constants.FILE_PROVIDER_AUTHORITY, file)
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, file.name)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    private fun shareLogs(mode: LogExporter.ExportMode) {
+        val ctx = context ?: return
+        val appCtx = ctx.applicationContext
+        setShareButtonsEnabled(false)
+        Toast.makeText(ctx, "Сбор архива логов…", Toast.LENGTH_SHORT).show()
+        thread(name = "ExportLogs-${mode.wireName}") {
+            val result = LogExporter.export(appCtx, mode)
+            mainHandler.post {
+                val safeCtx = context ?: return@post
+                setShareButtonsEnabled(true)
+                val archive = result.archive
+                if (archive == null) {
+                    val reason = result.mihomoError?.let { " ($it)" }.orEmpty()
+                    Toast.makeText(
+                        safeCtx,
+                        "Файлы логов пока пустые$reason",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@post
+                }
+                if (result.mihomoError != null && mode == LogExporter.ExportMode.ALL) {
+                    Toast.makeText(
+                        safeCtx,
+                        "Логи mihomo не добавлены: ${result.mihomoError}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                try {
+                    val title = when (mode) {
+                        LogExporter.ExportMode.ALL -> "Поделиться всеми логами"
+                        LogExporter.ExportMode.SPLIT -> "Поделиться логами Split Proxy"
+                        LogExporter.ExportMode.MIHOMO -> "Поделиться логами mihomo"
+                    }
+                    val chooser = LogExporter.buildShareIntent(safeCtx, archive, title)
+                    startActivity(chooser)
+                } catch (t: Throwable) {
+                    Toast.makeText(
+                        safeCtx,
+                        "Ошибка отправки лога: ${t.message}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
-            startActivity(Intent.createChooser(send, "Поделиться логом ${file.name}"))
-        } catch (t: Throwable) {
-            Toast.makeText(ctx, "Ошибка отправки лога: ${t.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun setShareButtonsEnabled(enabled: Boolean) {
+        val b = _binding ?: return
+        b.btnShareAllLogs.isEnabled = enabled
+        b.btnShareLog.isEnabled = enabled
+        b.btnShareMihomoLog.isEnabled = enabled
     }
 
     private fun updateDebugLogInfo() {
@@ -360,8 +402,8 @@ class SettingsFragment : Fragment() {
         val (count, bytes) = DebugLogWriter.getStats(ctx)
         val kb = (bytes + 1023L) / 1024L
         binding.debugLogInfoText.text =
-            "Папка: $path\n" +
-                "Файлов: $count (${kb} КБ). Новый файл каждые 12 ч, старше 7 дней удаляются автоматически."
+            "Папка Split: $path\n" +
+                "Файлов Split: $count (${kb} КБ). Хранение 7 дней; для выгрузки mihomo нужен разовый root-доступ в KernelSU."
     }
 
     private fun updateModeDescription(mode: ModeOverride) {

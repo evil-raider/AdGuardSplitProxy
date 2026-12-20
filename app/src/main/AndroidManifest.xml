@@ -45,6 +45,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Translucent helper activity to pack and share logs (also invoked by mihomo KSU WebUI) -->
+        <activity
+            android:name=".ui.ShareLogsActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Cross-process config & log provider for AdGuard hook -->
         <provider
             android:name=".data.ConfigProvider"
