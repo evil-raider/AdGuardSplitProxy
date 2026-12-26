@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.evilraider.adguardsplit.data.SplitConfig
+import ru.evilraider.adguardsplit.data.TunBypassMode
 import ru.evilraider.adguardsplit.xposed.TunBypassPlanner
 
 class TunBypassPlannerTest {
@@ -45,5 +47,34 @@ class TunBypassPlannerTest {
         assertTrue(TunBypassPlanner.matches("com.android.phone.overlay", "com.android.phone"))
         assertFalse(TunBypassPlanner.matches("com.android.phonebook", "com.android.phone"))
         assertEquals(true, TunBypassPlanner.matches("vendor.qti.x", "vendor.qti."))
+    }
+
+    @Test
+    fun tunBypassModeParsesAndRoundTrips() {
+        assertEquals(TunBypassMode.OFF, TunBypassMode.fromWire("off"))
+        assertEquals(TunBypassMode.TELEPHONY, TunBypassMode.fromWire("telephony"))
+        assertEquals(TunBypassMode.ALL_SYSTEM, TunBypassMode.fromWire("all_system"))
+        assertEquals(TunBypassMode.TELEPHONY, TunBypassMode.fromWire("unknown"))
+
+        for (mode in TunBypassMode.values()) {
+            val restored = SplitConfig.fromJson(SplitConfig(tunBypassMode = mode).toJson())
+            assertEquals(mode, restored.tunBypassMode)
+        }
+    }
+
+    @Test
+    fun tunBypassModeMigratesLegacyBoolean() {
+        assertEquals(
+            TunBypassMode.OFF,
+            SplitConfig.fromJson("""{"tunBypassTelephony":false}""").tunBypassMode
+        )
+        assertEquals(
+            TunBypassMode.TELEPHONY,
+            SplitConfig.fromJson("""{"tunBypassTelephony":true}""").tunBypassMode
+        )
+        assertEquals(
+            TunBypassMode.TELEPHONY,
+            SplitConfig.fromJson("{}").tunBypassMode
+        )
     }
 }

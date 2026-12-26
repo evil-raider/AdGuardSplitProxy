@@ -20,6 +20,7 @@ import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.NetworkKind
 import ru.evilraider.adguardsplit.data.RoutingEngine
 import ru.evilraider.adguardsplit.data.SplitConfig
+import ru.evilraider.adguardsplit.data.TunBypassMode
 import java.util.ArrayList
 import java.util.Collections
 import java.util.WeakHashMap
@@ -164,7 +165,11 @@ object AdGuardHook {
      */
     private fun applyTelephonyTunBypass(builder: VpnService.Builder) {
         try {
-            if (!HookState.config.get().tunBypassTelephony) return
+            val bypassMode = HookState.config.get().tunBypassMode
+            if (bypassMode == TunBypassMode.OFF) {
+                HookLogger.logEvent("TUN", "tunBypass mode=off -> skipped")
+                return
+            }
             val ctx = HookState.appContextRef.get() ?: return
             val installed = ctx.packageManager.getInstalledApplications(0).map { it.packageName }
             val already = synchronized(builderDisallowedMap) {
@@ -182,7 +187,10 @@ object AdGuardHook {
                     if (t is UnsupportedOperationException || t is IllegalArgumentException) break
                 }
             }
-            HookLogger.logEvent("TUN", "tunBypassTelephony -> +$added disallowed (candidates=${toAdd.size})")
+            HookLogger.logEvent(
+                "TUN",
+                "tunBypass mode=${bypassMode.wireName} -> +$added disallowed (candidates=${toAdd.size})"
+            )
         } catch (t: Throwable) {
             XposedBridge.log("[AdGuardSplitProxy] applyTelephonyTunBypass failed: $t")
         }

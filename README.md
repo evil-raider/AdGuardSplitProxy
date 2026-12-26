@@ -19,40 +19,37 @@ LSPosed-модуль и приложение-компаньон для **AdGuard
 
 ---
 
-## VoWiFi и TUN AdGuard: переключатель в приложении + root-скрипт
+## VoWiFi и обход TUN AdGuard (переключатель + root-скрипт)
 
-**Проблема.** Когда AdGuard держит `tun0`, rekey/повторное согласование IPsec-SA для VoWiFi (ePDG) может молча ломаться, и IMS не поднимается до перезагрузки или режима полёта. Причина — демоны с UID 0–999 по умолчанию попадают в таблицу `tun0` (правило `uidrange 0-999 lookup tun0`).
+**Проблема.** Когда AdGuard держит `tun0`, пересогласование IPsec-SA для VoWiFi (ePDG) ломается и не поднимается до перезагрузки или режима полёта. В правилах Android UID `0–999` по умолчанию идут в `tun0` (`uidrange 0-999 lookup tun0`), а часть пакетов телефонии может оставаться внутри `tun0`.
 
-**Что сделано (без жёстких IP):**
+**Как работает единый переключатель** (**Настройки → «Обход TUN AdGuard (ядро / VoWiFi)»**):
 
-1. **Настройки → «Телефония / IMS / VoWiFi мимо TUN AdGuard»** (по умолчанию включено). Перед `VpnService.Builder.establish()` хук добавляет `addDisallowedApplication` для пакетов телефонии, найденных среди установленных по префиксам (`com.android.phone`, `org.codeaurora.*`, `com.qualcomm.qti.*`, `vendor.qti.*`, `com.qti.*` и т. п.). Это маршрутизация ядра, а не списки прокси; со строкой «UID ≤ 0» (прямо/VPN для userspace-прокси) не связано. Применяется при следующем перезапуске VPN AdGuard.
-2. **`scripts/vowifi-tun-bypass/`** — для UID 0 (root/netmgrd), которого нельзя исключить как пакет. Добавляет `ip rule pref 12500` только для IKE (UDP 500/4500) и ESP от UID 0–999 в таблицу реальной сети (имя определяется на лету). Остальной трафик остаётся в VPN.
+| Режим | Хук в AdGuard (при перезапуске VPN) | Root-скрипт `scripts/vowifi-tun-bypass/` (автоматически, ≤ 5 с) |
+| --- | --- | --- |
+| **Выключено** | Не трогает `tun0` | Снимает все правила `pref 12500` |
+| **Телефония** *(по умолчанию)* | Исключает из `tun0` пакеты телефонии/IMS/IWLAN (`addDisallowedApplication` по префиксам) | Направляет в таблицу реальной сети только IKE/ESP (`UDP 500/4500`, `ESP`) от UID `0–999` |
+| **Вся система** | То же самое | Направляет в таблицу реальной сети **весь** трафик UID `0–999` без фильтра по портам (работает даже без `ipproto`/`dport` в `ip`) |
+
+Переключатель **напрямую** управляет скриптом: демон каждые 5 с читает `tunBypassMode` из `/data/user/0/ru.evilraider.adguardsplit/shared_prefs/split_proxy_prefs.xml` (без правки IP-списков и без перезапуска скрипта). Таблица реальной сети (`wlan0` / `rmnet_data0`) определяется на лету через `mark 0x20000`.
 
 ### Установка скрипта (одним куском, на ПК с adb)
 
-```
-adb push scripts/vowifi-tun-bypass/vowifi_tun_bypass.sh /sdcard/vowifi_tun_bypass.sh
-adb push scripts/vowifi-tun-bypass/install.sh /sdcard/vowifi_install.sh
-adb shell "su -c 'sh /sdcard/vowifi_install.sh /sdcard/vowifi_tun_bypass.sh'"
+```bash
+adb push scripts/vowifi-tun-bypass/vowifi_tun_bypass.sh /sdcard/vowifi_tun_bypass.sh && adb push scripts/vowifi-tun-bypass/install.sh /sdcard/vowifi_install.sh && adb shell "su -c 'sh /sdcard/vowifi_install.sh /sdcard/vowifi_tun_bypass.sh'"
 ```
 
-Скрипт ставится в `/data/adb/service.d/` (автозапуск при загрузке), проверяет правила каждые 15 с и переустанавливает их при смене сети.
+Скрипт ставится в `/data/adb/service.d/vowifi_tun_bypass.sh` (автозапуск при загрузке без блокировки старта системы, защита PID-файлом от дублей).
 
-### Команды
+### Полезные команды
 
+```bash
+adb shell "su -c '/data/adb/service.d/vowifi_tun_bypass.sh status'"   # текущий режим, правила, таблицы, лог
+adb shell "su -c '/data/adb/service.d/vowifi_tun_bypass.sh diag'"     # опциональный снимок -> /sdcard/vowifi_diag.txt
+adb shell "su -c 'pkill -f vowifi_tun_bypass.sh; /data/adb/service.d/vowifi_tun_bypass.sh remove; rm -f /data/adb/service.d/vowifi_tun_bypass.sh /data/local/tmp/vowifi_tun_bypass.pid'"
 ```
-su -c "/data/adb/service.d/vowifi_tun_bypass.sh status"   # правила и лог
-su -c "/data/adb/service.d/vowifi_tun_bypass.sh remove"   # убрать правила (демон вернёт их через 15 с; для полного отключения удалить файл и pkill -f vowifi_tun_bypass)
-su -c "/data/adb/service.d/vowifi_tun_bypass.sh diag"     # снимок для отладки -> /sdcard/vowifi_diag.txt
-```
 
-Запускать `diag` нужно **в момент, когда VoWiFi упал при включённом AdGuard**. Переменные: `VOWIFI_UIDS` (по умолчанию `0-999`), `VOWIFI_INTERVAL` (секунды). Требуется iproute2 с `ipproto`/`dport` в `ip rule` и ядро ≥ 4.17; если этого нет, в логе `/data/local/tmp/vowifi_tun_bypass.log` будет `FAILED`.
-
-Полное удаление:
-
-```
-su -c "pkill -f vowifi_tun_bypass.sh; /data/adb/service.d/vowifi_tun_bypass.sh remove; rm /data/adb/service.d/vowifi_tun_bypass.sh"
-```
+Переменные окружения (необязательные): `VOWIFI_MODE=off|telephony|all_system` (переопределяет режим из приложения), `VOWIFI_UIDS=0-999`, `VOWIFI_INTERVAL=5`. Лог пишется в `/data/local/tmp/vowifi_tun_bypass.log` (авторотация 256 КБ). Если ядро/`ip` не поддерживает `ipproto`/`dport` в режиме «Телефония», в логе будет `FAILED` — просто переключи в приложении на «Вся система».
 
 ## Модуль `mihomo_proxy` для KernelSU Next
 

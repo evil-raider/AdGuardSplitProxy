@@ -24,6 +24,7 @@ import ru.evilraider.adguardsplit.R
 import ru.evilraider.adguardsplit.data.ConfigStore
 import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.SplitConfig
+import ru.evilraider.adguardsplit.data.TunBypassMode
 import ru.evilraider.adguardsplit.databinding.FragmentSettingsBinding
 import ru.evilraider.adguardsplit.util.DebugLogWriter
 import ru.evilraider.adguardsplit.util.LogExporter
@@ -199,9 +200,15 @@ class SettingsFragment : Fragment() {
             ConfigStore.update(requireContext()) { it.copy(flClashWatchdog = isChecked) }
         }
 
-        binding.switchTunBypassTelephony.setOnCheckedChangeListener { _, isChecked ->
-            if (suppressListeners) return@setOnCheckedChangeListener
-            ConfigStore.update(requireContext()) { it.copy(tunBypassTelephony = isChecked) }
+        binding.tunBypassToggleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (suppressListeners || !isChecked) return@addOnButtonCheckedListener
+            val nextBypass = when (checkedId) {
+                R.id.btnTunBypassOff -> TunBypassMode.OFF
+                R.id.btnTunBypassAllSystem -> TunBypassMode.ALL_SYSTEM
+                else -> TunBypassMode.TELEPHONY
+            }
+            ConfigStore.update(requireContext()) { it.copy(tunBypassMode = nextBypass) }
+            updateTunBypassDescription(nextBypass)
         }
 
         binding.btnPingHook.setOnClickListener {
@@ -422,6 +429,17 @@ class SettingsFragment : Fragment() {
         }
     }
 
+    private fun updateTunBypassDescription(mode: TunBypassMode) {
+        binding.tunBypassDescText.text = when (mode) {
+            TunBypassMode.OFF ->
+                "Отключено: хук не меняет TUN AdGuard, root-скрипт снимает правила pref 12500."
+            TunBypassMode.TELEPHONY ->
+                "Пакеты телефонии/IMS/IWLAN исключаются из tun0 (после перезапуска VPN AdGuard). Root-скрипт напрямую читает этот режим и пускает мимо tun0 только IKE/ESP (UDP 500/4500, ESP) от UID 0–999."
+            TunBypassMode.ALL_SYSTEM ->
+                "Пакеты телефонии/IMS/IWLAN исключаются из tun0 (после перезапуска VPN AdGuard). Root-скрипт напрямую читает этот режим и пускает мимо tun0 весь трафик UID 0–999 без фильтра по портам (работает даже без ipproto/dport)."
+        }
+    }
+
     private fun bindConfig(cfg: SplitConfig) {
         suppressListeners = true
         try {
@@ -440,7 +458,13 @@ class SettingsFragment : Fragment() {
             binding.switchDebugLogging.isChecked = cfg.debugLogging
             binding.switchRedirectAdGuardUi.isChecked = cfg.redirectAdGuardProxyAppsScreen
             binding.switchFlClashWatchdog.isChecked = cfg.flClashWatchdog
-            binding.switchTunBypassTelephony.isChecked = cfg.tunBypassTelephony
+            val bypassBtn = when (cfg.tunBypassMode) {
+                TunBypassMode.OFF -> R.id.btnTunBypassOff
+                TunBypassMode.ALL_SYSTEM -> R.id.btnTunBypassAllSystem
+                TunBypassMode.TELEPHONY -> R.id.btnTunBypassTelephony
+            }
+            binding.tunBypassToggleGroup.check(bypassBtn)
+            updateTunBypassDescription(cfg.tunBypassMode)
         } finally {
             suppressListeners = false
         }
