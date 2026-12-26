@@ -7,6 +7,8 @@ mkdir -p /data/adb/service.d
 cp "$SRC" "$DST"
 chmod 755 "$DST"
 pkill -f "vowifi_tun_bypass.sh daemon" 2>/dev/null || true
+sleep 1
+rm -f /data/local/tmp/vowifi_tun_bypass.pid
 nohup "$DST" daemon >/dev/null 2>&1 &
 sleep 2
 "$DST" status

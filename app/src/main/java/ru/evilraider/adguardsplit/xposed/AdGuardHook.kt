@@ -177,9 +177,9 @@ object AdGuardHook {
                     builder.addDisallowedApplication(pkg)
                     added++
                 } catch (t: Throwable) {
-                    // e.g. IllegalArgumentException when AdGuard uses an allow-list: stop, nothing to do.
+                    // Android throws UnsupportedOperationException when AdGuard uses an allow-list.
                     HookLogger.logEvent("TUN", "tunBypass skip $pkg: ${t.javaClass.simpleName}")
-                    if (t is IllegalArgumentException) break
+                    if (t is UnsupportedOperationException || t is IllegalArgumentException) break
                 }
             }
             HookLogger.logEvent("TUN", "tunBypassTelephony -> +$added disallowed (candidates=${toAdd.size})")

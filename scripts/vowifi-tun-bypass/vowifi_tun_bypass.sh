@@ -22,7 +22,7 @@ real_table() {
   out=$($IP $fam route get "$probe" mark 0x20000 2>/dev/null | head -n 1)
   t=$(echo "$out" | sed -n 's/.* table \([^ ]*\).*/\1/p')
   [ -z "$t" ] && t=$(echo "$out" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
-  echo "$t"
+  case "$t" in ""|tun*|dummy*|local_network|local) echo "" ;; *) echo "$t" ;; esac
 }
 
 flush() { while $IP "$1" rule del pref $PREF 2>/dev/null; do :; done; }
@@ -37,9 +37,9 @@ add_rules() { # $1 family flag, $2 table
 apply_family() { # $1 = -4 | -6
   f="$1"; t=$(real_table "$f")
   [ -z "$t" ] && return 0
-  cur=$($IP $f rule show 2>/dev/null | grep "^$PREF:" | sed 's/.*lookup //' | sort -u | tr '\n' ' ')
-  n=$($IP $f rule show 2>/dev/null | grep -c "^$PREF:")
-  if [ "$n" = "3" ] && [ "$cur" = "$t " ]; then return 0; fi
+  cur=$($IP $f rule show 2>/dev/null | awk -v p="$PREF:" '$1 == p { for (i = 1; i <= NF; i++) if ($i == "lookup" && i < NF) print $(i+1) }' | sort -u)
+  n=$($IP $f rule show 2>/dev/null | awk -v p="$PREF:" '$1 == p { c++ } END { print c+0 }')
+  if [ "$n" = "3" ] && [ "$cur" = "$t" ]; then return 0; fi
   flush "$f"
   if add_rules "$f" "$t"; then
     log "applied $f uids=$UIDS table=$t"
@@ -82,12 +82,25 @@ diag() { # one-shot snapshot for the moment when VoWiFi is DOWN (and AdGuard is 
   echo "Saved: $O"
 }
 
+PIDFILE=/data/local/tmp/vowifi_tun_bypass.pid
+
+start_daemon() {
+  if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+    exit 0
+  fi
+  echo $$ > "$PIDFILE"
+  trap 'rm -f "$PIDFILE"' EXIT INT TERM
+  log "daemon start uids=$UIDS interval=${INTERVAL}s"
+  while true; do apply; sleep "$INTERVAL"; done
+}
+
 case "$1" in
-  daemon) log "daemon start uids=$UIDS interval=${INTERVAL}s"
-          while true; do apply; sleep "$INTERVAL"; done ;;
+  "")     # Called with no args by KernelSU/Magisk service.d at boot; detach so boot is not blocked.
+          nohup "$0" daemon >/dev/null 2>&1 & ;;
+  daemon) start_daemon ;;
   apply)  apply; status ;;
   remove) remove; status ;;
   status) status ;;
   diag)   diag ;;
-  *) echo "usage: $0 daemon|apply|remove|status|diag"; exit 1 ;;
+  *) echo "usage: $0 [daemon|apply|remove|status|diag]"; exit 1 ;;
 esac
