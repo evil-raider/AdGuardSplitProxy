@@ -199,6 +199,11 @@ class SettingsFragment : Fragment() {
             ConfigStore.update(requireContext()) { it.copy(flClashWatchdog = isChecked) }
         }
 
+        binding.switchTunBypassTelephony.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressListeners) return@setOnCheckedChangeListener
+            ConfigStore.update(requireContext()) { it.copy(tunBypassTelephony = isChecked) }
+        }
+
         binding.btnPingHook.setOnClickListener {
             binding.hookDiagText.text = "Отправлен запрос в процесс AdGuard…"
             schedulePingTimeout()
@@ -435,6 +440,7 @@ class SettingsFragment : Fragment() {
             binding.switchDebugLogging.isChecked = cfg.debugLogging
             binding.switchRedirectAdGuardUi.isChecked = cfg.redirectAdGuardProxyAppsScreen
             binding.switchFlClashWatchdog.isChecked = cfg.flClashWatchdog
+            binding.switchTunBypassTelephony.isChecked = cfg.tunBypassTelephony
         } finally {
             suppressListeners = false
         }

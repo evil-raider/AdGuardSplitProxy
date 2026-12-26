@@ -57,6 +57,8 @@ data class SplitConfig(
     val debugLogging: Boolean = false,
     val redirectAdGuardProxyAppsScreen: Boolean = false,
     val flClashWatchdog: Boolean = false,
+    /** Exclude telephony/IMS/VoWiFi packages from AdGuard's TUN (VpnService.Builder.addDisallowedApplication). */
+    val tunBypassTelephony: Boolean = true,
     val initialized: Boolean = false
 ) {
     fun isProxiedOnWifi(packageName: String): Boolean = packageName in wifiWhitelist
@@ -105,6 +107,7 @@ data class SplitConfig(
         obj.put("debugLogging", debugLogging)
         obj.put("redirectAdGuardProxyAppsScreen", redirectAdGuardProxyAppsScreen)
         obj.put("flClashWatchdog", flClashWatchdog)
+        obj.put("tunBypassTelephony", tunBypassTelephony)
         obj.put("initialized", initialized)
         return obj.toString()
     }
@@ -153,6 +156,7 @@ data class SplitConfig(
             redirectAdGuardProxyAppsScreen =
                 obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
             flClashWatchdog = obj.optBoolean("flClashWatchdog", false),
+            tunBypassTelephony = obj.optBoolean("tunBypassTelephony", true),
             initialized = obj.optBoolean("initialized", false)
         )
 

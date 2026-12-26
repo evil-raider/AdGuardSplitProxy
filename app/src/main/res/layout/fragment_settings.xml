@@ -387,6 +387,23 @@
                     android:textSize="14sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchTunBypassTelephony"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Телефония / IMS / VoWiFi мимо TUN AdGuard"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:alpha="0.78"
+                    android:text="Перед запуском VPN AdGuard исключает из TUN пакеты телефонии (com.android.phone, org.codeaurora.*, com.qualcomm.qti.*, vendor.qti.*, com.qti.* и т.п., ищутся среди установленных). Это уровень ядра (маршрутизация), отдельно от списков прокси выше и от строки «UID ≤ 0». Применяется при следующем перезапуске VPN AdGuard. Root (UID 0) так исключить нельзя — для него см. scripts/vowifi-tun-bypass."
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchFlClashWatchdog"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
