@@ -20,6 +20,7 @@ import ru.evilraider.adguardsplit.data.ModeOverride
 import ru.evilraider.adguardsplit.data.NetworkKind
 import ru.evilraider.adguardsplit.data.RoutingEngine
 import ru.evilraider.adguardsplit.data.SplitConfig
+import ru.evilraider.adguardsplit.data.TunBypassMode
 import java.util.ArrayList
 import java.util.Collections
 import java.util.WeakHashMap
@@ -116,6 +117,10 @@ object AdGuardHook {
             builderClass,
             "establish",
             object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    applyTelephonyTunBypass(param.thisObject as? VpnService.Builder ?: return)
+                }
+
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val builder = param.thisObject ?: return
                     val captured = synchronized(builderDisallowedMap) {
@@ -151,6 +156,44 @@ object AdGuardHook {
                 }
             }
         )
+    }
+
+    /**
+     * Excludes telephony/IMS/IWLAN packages from the TUN right before `establish()`, so that their
+     * sockets never get routed into tun0 (kernel-level, unlike the userspace proxy bypass).
+     * Never throws: a failure here must not prevent AdGuard from establishing its VPN.
+     */
+    private fun applyTelephonyTunBypass(builder: VpnService.Builder) {
+        try {
+            val bypassMode = HookState.config.get().tunBypassMode
+            if (bypassMode == TunBypassMode.OFF) {
+                HookLogger.logEvent("TUN", "tunBypass mode=off -> skipped")
+                return
+            }
+            val ctx = HookState.appContextRef.get() ?: return
+            val installed = ctx.packageManager.getInstalledApplications(0).map { it.packageName }
+            val already = synchronized(builderDisallowedMap) {
+                builderDisallowedMap[builder]?.toSet() ?: emptySet()
+            }
+            val toAdd = TunBypassPlanner.select(installed, already)
+            var added = 0
+            for (pkg in toAdd) {
+                try {
+                    builder.addDisallowedApplication(pkg)
+                    added++
+                } catch (t: Throwable) {
+                    // Android throws UnsupportedOperationException when AdGuard uses an allow-list.
+                    HookLogger.logEvent("TUN", "tunBypass skip $pkg: ${t.javaClass.simpleName}")
+                    if (t is UnsupportedOperationException || t is IllegalArgumentException) break
+                }
+            }
+            HookLogger.logEvent(
+                "TUN",
+                "tunBypass mode=${bypassMode.wireName} -> +$added disallowed (candidates=${toAdd.size})"
+            )
+        } catch (t: Throwable) {
+            XposedBridge.log("[AdGuardSplitProxy] applyTelephonyTunBypass failed: $t")
+        }
     }
 
     private fun hookProxyServer(cl: ClassLoader) {
