@@ -31,24 +31,6 @@ enum class ModeOverride(val wireName: String) {
 }
 
 /**
- * Controls kernel-level TUN bypass (shared between the AdGuard Xposed hook and the root script
- * `scripts/vowifi-tun-bypass/vowifi_tun_bypass.sh`, which reads `tunBypassMode` from prefs XML).
- */
-enum class TunBypassMode(val wireName: String) {
-    OFF("off"),
-    TELEPHONY("telephony"),
-    ALL_SYSTEM("all_system");
-
-    companion object {
-        fun fromWire(value: String?): TunBypassMode = when (value?.trim()?.lowercase()) {
-            "off", "none", "disabled", "false" -> OFF
-            "all_system", "all", "system", "root" -> ALL_SYSTEM
-            else -> TELEPHONY
-        }
-    }
-}
-
-/**
  * Immutable configuration shared between the companion UI and the AdGuard Xposed hook.
  *
  * Semantics:
@@ -75,8 +57,6 @@ data class SplitConfig(
     val debugLogging: Boolean = false,
     val redirectAdGuardProxyAppsScreen: Boolean = false,
     val flClashWatchdog: Boolean = false,
-    /** Kernel-level TUN bypass mode for telephony/IMS/VoWiFi and root script UID 0-999 rules. */
-    val tunBypassMode: TunBypassMode = TunBypassMode.TELEPHONY,
     val initialized: Boolean = false
 ) {
     fun isProxiedOnWifi(packageName: String): Boolean = packageName in wifiWhitelist
@@ -125,8 +105,6 @@ data class SplitConfig(
         obj.put("debugLogging", debugLogging)
         obj.put("redirectAdGuardProxyAppsScreen", redirectAdGuardProxyAppsScreen)
         obj.put("flClashWatchdog", flClashWatchdog)
-        obj.put("tunBypassMode", tunBypassMode.wireName)
-        obj.put("tunBypassTelephony", tunBypassMode != TunBypassMode.OFF)
         obj.put("initialized", initialized)
         return obj.toString()
     }
@@ -159,34 +137,24 @@ data class SplitConfig(
             return parseJsonObject(obj)
         }
 
-        private fun parseJsonObject(obj: JSONObject): SplitConfig {
-            val bypassMode = if (obj.has("tunBypassMode")) {
-                TunBypassMode.fromWire(obj.optString("tunBypassMode", TunBypassMode.TELEPHONY.wireName))
-            } else if (obj.has("tunBypassTelephony")) {
-                if (obj.optBoolean("tunBypassTelephony", true)) TunBypassMode.TELEPHONY else TunBypassMode.OFF
-            } else {
-                TunBypassMode.TELEPHONY
-            }
-            return SplitConfig(
-                enabled = obj.optBoolean("enabled", true),
-                modeOverride = ModeOverride.fromWire(obj.optString("modeOverride", "auto")),
-                wifiWhitelist = obj.optJSONArray("wifiWhitelist").toStringSet(),
-                mobileBlacklist = obj.optJSONArray("mobileBlacklist").toStringSet(),
-                knownPackages = obj.optJSONArray("knownPackages").toStringSet(),
-                quarantineNewApps = obj.optBoolean("quarantineNewApps", true),
-                autoSwitchProxy = obj.optBoolean("autoSwitchProxy", false),
-                wifiProxyName = obj.optString("wifiProxyName", ""),
-                mobileProxyName = obj.optString("mobileProxyName", ""),
-                systemUidWifiVpn = obj.optBoolean("systemUidWifiVpn", false),
-                systemUidMobileVpn = obj.optBoolean("systemUidMobileVpn", false),
-                debugLogging = obj.optBoolean("debugLogging", false),
-                redirectAdGuardProxyAppsScreen =
-                    obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
-                flClashWatchdog = obj.optBoolean("flClashWatchdog", false),
-                tunBypassMode = bypassMode,
-                initialized = obj.optBoolean("initialized", false)
-            )
-        }
+        private fun parseJsonObject(obj: JSONObject): SplitConfig = SplitConfig(
+            enabled = obj.optBoolean("enabled", true),
+            modeOverride = ModeOverride.fromWire(obj.optString("modeOverride", "auto")),
+            wifiWhitelist = obj.optJSONArray("wifiWhitelist").toStringSet(),
+            mobileBlacklist = obj.optJSONArray("mobileBlacklist").toStringSet(),
+            knownPackages = obj.optJSONArray("knownPackages").toStringSet(),
+            quarantineNewApps = obj.optBoolean("quarantineNewApps", true),
+            autoSwitchProxy = obj.optBoolean("autoSwitchProxy", false),
+            wifiProxyName = obj.optString("wifiProxyName", ""),
+            mobileProxyName = obj.optString("mobileProxyName", ""),
+            systemUidWifiVpn = obj.optBoolean("systemUidWifiVpn", false),
+            systemUidMobileVpn = obj.optBoolean("systemUidMobileVpn", false),
+            debugLogging = obj.optBoolean("debugLogging", false),
+            redirectAdGuardProxyAppsScreen =
+                obj.optBoolean("redirectAdGuardProxyAppsScreen", false),
+            flClashWatchdog = obj.optBoolean("flClashWatchdog", false),
+            initialized = obj.optBoolean("initialized", false)
+        )
 
         private fun JSONArray?.toStringSet(): Set<String> {
             if (this == null) return emptySet()

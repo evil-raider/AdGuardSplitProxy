@@ -386,62 +386,6 @@
                     android:text="Перенаправлять меню AdGuard «Приложения через прокси» сюда"
                     android:textSize="14sp" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="Обход TUN AdGuard (ядро / VoWiFi)"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.button.MaterialButtonToggleGroup
-                    android:id="@+id/tunBypassToggleGroup"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    app:selectionRequired="true"
-                    app:singleSelection="true">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTunBypassOff"
-                        style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:paddingHorizontal="4dp"
-                        android:text="Выключено"
-                        android:textSize="12sp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTunBypassTelephony"
-                        style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:paddingHorizontal="4dp"
-                        android:text="Телефония"
-                        android:textSize="12sp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTunBypassAllSystem"
-                        style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1.15"
-                        android:paddingHorizontal="4dp"
-                        android:text="Вся система"
-                        android:textSize="12sp" />
-                </com.google.android.material.button.MaterialButtonToggleGroup>
-
-                <TextView
-                    android:id="@+id/tunBypassDescText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:alpha="0.78"
-                    android:text="Телефония/IMS/IWLAN мимо tun0 (хук, после перезапуска VPN AdGuard) + скрипт scripts/vowifi-tun-bypass (если установлен): только IKE/ESP (UDP 500/4500, ESP) для UID 0–999."
-                    android:textSize="12sp" />
-
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchFlClashWatchdog"
                     android:layout_width="match_parent"
