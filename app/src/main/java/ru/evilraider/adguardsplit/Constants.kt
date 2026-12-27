@@ -86,29 +86,4 @@ object Constants {
         "com.qualcomm.qti.cne",
         "com.qti.phone"
     )
-
-    /**
-     * Package-name prefixes of telephony / IMS / Qualcomm IWLAN components. Packages matching these
-     * are excluded from AdGuard's TUN at the kernel routing level (not only from the userspace proxy),
-     * so IKE/ESP and IMS signalling never enter tun0. Matched dynamically against installed packages,
-     * so no IPs and no per-device package lists are hardcoded.
-     */
-    val TUN_BYPASS_TELEPHONY_PREFIXES = listOf(
-        "com.android.phone",
-        "com.android.ims",
-        "com.android.ons",
-        "com.android.cellbroadcast",
-        "com.android.imsserviceentitlement",
-        "com.android.carrierconfig",
-        "org.codeaurora.",
-        "com.qualcomm.qti.",
-        "com.qualcomm.qcrilmsgtunnel",
-        "vendor.qti.",
-        "com.qti.",
-        "com.shannon.",
-        "com.mediatek.ims",
-        "com.mediatek.op",
-        "com.sec.imsservice",
-        "com.samsung.android.ims"
-    )
 }

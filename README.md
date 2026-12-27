@@ -19,38 +19,6 @@ LSPosed-модуль и приложение-компаньон для **AdGuard
 
 ---
 
-## VoWiFi и обход TUN AdGuard (переключатель + root-скрипт)
-
-**Проблема.** Когда AdGuard держит `tun0`, пересогласование IPsec-SA для VoWiFi (ePDG) ломается и не поднимается до перезагрузки или режима полёта. В правилах Android UID `0–999` по умолчанию идут в `tun0` (`uidrange 0-999 lookup tun0`), а часть пакетов телефонии может оставаться внутри `tun0`.
-
-**Как работает единый переключатель** (**Настройки → «Обход TUN AdGuard (ядро / VoWiFi)»**):
-
-| Режим | Хук в AdGuard (при перезапуске VPN) | Root-скрипт `scripts/vowifi-tun-bypass/` (автоматически, ≤ 5 с) |
-| --- | --- | --- |
-| **Выключено** | Не трогает `tun0` | Снимает все правила (`ip rule pref 12500` и `mangle/VOWIFI_BYPASS`) |
-| **Телефония** *(по умолчанию)* | Исключает из `tun0` пакеты телефонии/IMS/IWLAN (`addDisallowedApplication` по префиксам) | Через `iptables`/`ip6tables` (`mangle OUTPUT`) помечает только IKE/ESP (`UDP 500/4500`, `ESP`) от UID `0–999` меткой `0x20000` (`protectedFromVpn`, мимо `tun0`) |
-| **Вся система** | То же самое | Через `ip rule pref 12500` направляет в таблицу реальной сети **весь** трафик UID `0–999` без фильтра по портам |
-
-Переключатель **напрямую** управляет скриптом: демон каждые 5 с читает `tunBypassMode` из `split_proxy_prefs.xml` (поддерживается путь LSPosed `/data/misc/*/prefs/ru.evilraider.adguardsplit/` и стандартный `/data/user/0/...`).
-
-### Установка скрипта без клонирования репозитория (одним куском, Windows `cmd`)
-
-```bat
-curl -fsSL https://raw.githubusercontent.com/evil-raider/AdGuardSplitProxy/main/scripts/vowifi-tun-bypass/vowifi_tun_bypass.sh -o vowifi_tun_bypass.sh && curl -fsSL https://raw.githubusercontent.com/evil-raider/AdGuardSplitProxy/main/scripts/vowifi-tun-bypass/install.sh -o vowifi_install.sh && adb push vowifi_tun_bypass.sh /sdcard/vowifi_tun_bypass.sh && adb push vowifi_install.sh /sdcard/vowifi_install.sh && adb shell "su -c 'sh /sdcard/vowifi_install.sh /sdcard/vowifi_tun_bypass.sh'" && del vowifi_tun_bypass.sh vowifi_install.sh
-```
-
-Скрипт ставится в `/data/adb/service.d/vowifi_tun_bypass.sh` (автозапуск при загрузке без блокировки старта системы, защита PID-файлом от дублей).
-
-### Полезные команды
-
-```bash
-adb shell "su -c '/data/adb/service.d/vowifi_tun_bypass.sh status'"   # текущий режим, правила, таблицы, лог
-adb shell "su -c '/data/adb/service.d/vowifi_tun_bypass.sh diag'"     # опциональный снимок -> /sdcard/vowifi_diag.txt
-adb shell "su -c 'pkill -f vowifi_tun_bypass.sh; /data/adb/service.d/vowifi_tun_bypass.sh remove; rm -f /data/adb/service.d/vowifi_tun_bypass.sh /data/local/tmp/vowifi_tun_bypass.pid'"
-```
-
-Переменные окружения (необязательные): `VOWIFI_MODE=off|telephony|all_system` (переопределяет режим из приложения), `VOWIFI_UIDS=0-999`, `VOWIFI_INTERVAL=5`. Лог пишется в `/data/local/tmp/vowifi_tun_bypass.log` (авторотация 256 КБ).
-
 ## Модуль `mihomo_proxy` для KernelSU Next
 
 Готовый архив модуля лежит в репозитории: [`ksu-module/mihomo-proxy-ksu-v1.0.7.zip`](ksu-module/mihomo-proxy-ksu-v1.0.7.zip) (внутри официальный статический бинарник `MetaCubeX/mihomo linux-arm64 v1.19.35` и панель `Zashboard v3.30.0`).
